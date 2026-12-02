@@ -804,9 +804,47 @@
                 if (e.button === 1) e.preventDefault();
             });
 
+            tgt.addEventListener('contextmenu', (e) => e.preventDefault());   // menú contextual de la pulsación larga
+            tgt.style.userSelect = tgt.style.webkitUserSelect = 'none';
+
             const isVkOpen = () => !document.getElementById('vkPanel').classList.contains('hidden');
 
-            const handleStart = (clientX, clientY) => {
+            // --- Pulsación larga sobre un espacio: marcar / desmarcar como recogido ---
+            const LONG_PRESS_MS = 550, LONG_PRESS_HINT_MS = 200, LONG_PRESS_SLOP = 10;
+            let lpTimer = null, lpHintTimer = null, lpHoverSet = false, lpX = 0, lpY = 0;
+            const spaceAtClient = (clientX, clientY) => {
+                if (!currentFloorId) return -1;
+                const rect = tgt.getBoundingClientRect();
+                const wx = toWorldX(clientX - rect.left), wy = toWorldY(clientY - rect.top);
+                const spaces = floorsData[currentFloorId].espacios;
+                for (let i = 0; i < spaces.length; i++) { if (isPointInPolygon(wx, wy, spaces[i].puntos)) return i; }
+                return -1;
+            };
+            const cancelLongPress = () => {
+                clearTimeout(lpTimer); clearTimeout(lpHintTimer); lpTimer = lpHintTimer = null;
+                if (lpHoverSet) { lpHoverSet = false; hoverSpaceIndex = -1; redrawAll(); }
+            };
+            const startLongPress = (clientX, clientY) => {
+                cancelLongPress();
+                if (!currentFloorId || pdfCalibState.active) return;
+                const idx = spaceAtClient(clientX, clientY);
+                if (idx === -1) return;
+                lpX = clientX; lpY = clientY;
+                // si el dedo sigue quieto, se resalta el espacio que se va a marcar
+                lpHintTimer = setTimeout(() => { lpHintTimer = null; lpHoverSet = true; hoverSpaceIndex = idx; redrawAll(); }, LONG_PRESS_HINT_MS);
+                lpTimer = setTimeout(() => {
+                    lpTimer = null; lpHoverSet = false; hoverSpaceIndex = -1;
+                    isPanning = false; touchMoved = true;   // al soltar no debe interpretarse como toque de selección
+                    tgt.style.cursor = 'grab';
+                    const marked = toggleRecogido(idx);
+                    if (navigator.vibrate) navigator.vibrate(35);
+                    const e = floorsData[currentFloorId].espacios[idx];
+                    showToast(marked ? `✓ ${e.codigo} marcado como recogido` : `${e.codigo} desmarcado`, { duration: 1500 });
+                }, LONG_PRESS_MS);
+            };
+            window.addEventListener('touchcancel', cancelLongPress);
+
+            const handleStart = (clientX, clientY, fromTouch = false) => {
                 if (isVkOpen()) return;
                 const rect = tgt.getBoundingClientRect();
                 const sx = clientX - rect.left, sy = clientY - rect.top;
@@ -814,6 +852,7 @@
                     isPanning = true; isMiddlePan = false;
                     startPanX = clientX - offsetX; startPanY = clientY - offsetY;
                     tgt.style.cursor = 'grabbing';
+                    if (fromTouch) startLongPress(clientX, clientY);
                 } else if (interactionMode === 'draw') {
                     isDrawing = true;
                     if (drawTool === 'pen') {
@@ -854,6 +893,7 @@
                     e.preventDefault();
                     isPinching = true;
                     wasPinching = true;
+                    cancelLongPress();
                     isPanning = false;
                     isDrawing = false;
                     currentStroke = null;
@@ -873,11 +913,12 @@
                     touchMoved = false;
                     touchStartSingleX = e.touches[0].clientX;
                     touchStartSingleY = e.touches[0].clientY;
-                    handleStart(e.touches[0].clientX, e.touches[0].clientY);
+                    handleStart(e.touches[0].clientX, e.touches[0].clientY, true);
                 }
             }, { passive: false });
 
             const handleMove = (clientX, clientY) => {
+                if ((lpTimer || lpHintTimer || lpHoverSet) && Math.hypot(clientX - lpX, clientY - lpY) > LONG_PRESS_SLOP) cancelLongPress();
                 const rect = tgt.getBoundingClientRect();
                 const sx = clientX - rect.left, sy = clientY - rect.top;
                 
@@ -942,6 +983,7 @@
             }, { passive: false });
 
             const handleEnd = (clientX, clientY, isTapCandidate = true, fromTouch = false) => {
+                cancelLongPress();
                 if (isVkOpen()) {
                     isPanning = false; isMiddlePan = false; isDrawing = false;
                     return;
@@ -1037,6 +1079,27 @@
             saveState(true); floorsData[currentFloorId].anotaciones = []; redrawAll();
         }
 
+        let hideCollectedMarks = false;   // true mientras se genera una captura (JPG limpio)
+        function spaceCentroid(esp) {
+            let sx = 0, sy = 0;
+            esp.puntos.forEach(p => { sx += p.x; sy += p.y; });
+            return { x: sx / esp.puntos.length, y: sy / esp.puntos.length };
+        }
+
+        // --- Marcar espacios con datos de campo ya recogidos ---
+        function toggleRecogido(idx = selectedSpaceIndex) {
+            if (!currentFloorId || idx < 0) return false;
+            const esp = floorsData[currentFloorId].espacios[idx];
+            if (!esp) return false;
+            saveState(true);   // permite deshacer
+            esp.recogido = !esp.recogido;
+            esp.recogidoAt = esp.recogido ? Date.now() : null;
+            scheduleAutosave();
+            if (selectedSpaceIndex === -1 || selectedSpaceIndex === idx) renderSidebar();
+            redrawAll();
+            return esp.recogido;
+        }
+
         let _redrawPending = false;
         function redrawAll() {   // agrupa llamadas múltiples en un único repintado por frame
             if (_redrawPending) return;
@@ -1074,8 +1137,9 @@
                 ctxPlano.fillStyle = baseColor;
                 ctxPlano.globalAlpha = isSelected ? 0.9 : (isHovered ? 0.6 : 0.35);
                 ctxPlano.fill(); ctxPlano.globalAlpha = 1.0;
-                ctxPlano.lineWidth = isSelected ? 3 : (isHovered ? 2 : 1);
-                ctxPlano.strokeStyle = isSelected ? "#38bdf8" : (isHovered ? "#f8fafc" : "#475569");
+                const marked = !!esp.recogido && !hideCollectedMarks;
+                ctxPlano.lineWidth = isSelected ? 3 : (isHovered ? 2 : (marked ? 1.5 : 1));
+                ctxPlano.strokeStyle = isSelected ? "#38bdf8" : (isHovered ? "#f8fafc" : (marked ? "rgba(52,211,153,0.9)" : "#475569"));
                 ctxPlano.stroke();
 
                 const labelFontSize = Math.round(Math.max(9, Math.min(14, scale * 0.7)));
@@ -1094,6 +1158,28 @@
                     ctxPlano.font = `600 ${subFontSize}px Inter, sans-serif`;
                     ctxPlano.fillStyle = "#e2e8f0";
                     ctxPlano.fillText(esp.uso, cx, cy + Math.round(labelFontSize * 0.55));
+                }
+
+                // Marca sutil de "datos recogidos": punto al alejar, tick junto al código al acercar
+                if (marked) {
+                    const c = spaceCentroid(esp);
+                    const mx = Math.round(toScreenX(c.x)), my = Math.round(toScreenY(c.y));
+                    ctxPlano.save();
+                    ctxPlano.strokeStyle = ctxPlano.fillStyle = "#34d399";
+                    if (scale > 1.8 || isSelected || isHovered) {
+                        ctxPlano.font = `700 ${labelFontSize}px Inter, sans-serif`;
+                        const tw = ctxPlano.measureText(esp.codigo).width;
+                        const s2 = Math.max(5, labelFontSize * 0.55);
+                        const tx = mx + tw / 2 + 5, ty = my - Math.round(labelFontSize * 0.65);
+                        ctxPlano.lineWidth = 2; ctxPlano.lineCap = 'round'; ctxPlano.lineJoin = 'round';
+                        ctxPlano.beginPath();
+                        ctxPlano.moveTo(tx, ty); ctxPlano.lineTo(tx + s2 * 0.4, ty + s2 * 0.45); ctxPlano.lineTo(tx + s2, ty - s2 * 0.5);
+                        ctxPlano.stroke();
+                    } else {
+                        ctxPlano.globalAlpha = 0.9;
+                        ctxPlano.beginPath(); ctxPlano.arc(mx, my, 3.5, 0, Math.PI * 2); ctxPlano.fill();
+                    }
+                    ctxPlano.restore();
                 }
             });
 
@@ -1136,13 +1222,14 @@
             const floor = floorsData[currentFloorId];
             if (!floor.capturas) floor.capturas = [];
 
-            redrawAllNow();   // asegurar que el lienzo está al día antes de capturar
+            hideCollectedMarks = true; redrawAllNow();   // lienzo al día y sin marcas de recogida
             const exp = document.createElement('canvas');
             exp.width = planoCanvas.width; exp.height = planoCanvas.height;
             const ctx = exp.getContext('2d');
             ctx.fillStyle = '#020617'; 
             ctx.fillRect(0, 0, exp.width, exp.height);
             ctx.drawImage(planoCanvas, 0, 0); ctx.drawImage(drawCanvas, 0, 0);
+            hideCollectedMarks = false; redrawAll();
             
             const dataUrl = exp.toDataURL('image/jpeg', 0.92);
             const capNum = (floor.capturas.length + 1).toString().padStart(2, '0');
@@ -1768,6 +1855,17 @@
             if (selectedSpaceIndex === -1) {
                 equipSortSnapshot = { floorId: null, spaceIndex: -1, activeKeys: new Set() };
                 const capturas = floor.capturas || [];
+                const totalEsp = floor.espacios.length;
+                const doneEsp = floor.espacios.filter(e => e.recogido).length;
+                const pctEsp = totalEsp ? Math.round(doneEsp * 100 / totalEsp) : 0;
+                const progresoHTML = totalEsp ? `
+                        <div class="space-y-1.5">
+                            <div class="flex justify-between items-center text-[11px] text-slate-400">
+                                <span>Recogidos</span><span class="font-mono font-bold text-emerald-400">${doneEsp} / ${totalEsp}</span>
+                            </div>
+                            <div class="h-1.5 rounded-full bg-slate-800 overflow-hidden"><div class="h-full bg-emerald-500" style="width:${pctEsp}%"></div></div>
+                            ${doneEsp === totalEsp ? `<div class="text-[11px] font-bold text-emerald-400 text-center">✓ Planta completa</div>` : ''}
+                        </div>` : '';
                 const capturasHTML = capturas.length > 0 ? `
                     <div class="glass-panel p-2.5 rounded-xl space-y-2">
                         <div class="flex justify-between items-center border-b border-slate-800 pb-1">
@@ -1797,7 +1895,8 @@
                                 <div class="text-base font-bold text-emerald-400">${floor.espacios.reduce((a,e)=>a+(e.area||0),0).toFixed(0)} m²</div>
                             </div>
                         </div>
-                        <div class="text-xs text-brand-400 font-medium text-center bg-brand-900/30 p-2 rounded-lg border border-brand-500/20">👆 Toca un espacio o pellizca con dos dedos para hacer zoom.</div>
+                        ${progresoHTML}
+                        <div class="text-xs text-brand-400 font-medium text-center bg-brand-900/30 p-2 rounded-lg border border-brand-500/20">👆 Toca un espacio para abrirlo · mantén pulsado para marcarlo como recogido · pellizca para zoom.</div>
                     </div>
                     ${capturasHTML}`;
                 prevRenderedFloorId = currentFloorId;
@@ -1869,9 +1968,14 @@
             const undoBtnHTML = `<button onclick="undo()" class="px-2 py-0.5 rounded text-xs font-bold transition-all border shadow-sm ${canUndo ? 'bg-slate-800 text-brand-400 border-brand-500/50 hover:bg-slate-700' : 'bg-slate-900 text-slate-600 border-slate-800 cursor-not-allowed'}">↩</button>`;
 
             container.innerHTML = `
-                <div class="flex justify-between items-center bg-slate-800 p-1.5 rounded-lg sticky top-0 z-10 shadow-lg border border-slate-700">
-                    <span class="text-sm font-bold text-brand-400 font-mono truncate pr-1">${escapeHtml(esp.codigo)}</span>
-                    <button onclick="deselectSpace()" class="text-xs text-white bg-slate-700 hover:bg-slate-600 px-2.5 py-1 rounded font-bold shrink-0">Volver</button>
+                <div class="bg-slate-800 p-1.5 rounded-lg sticky top-0 z-10 shadow-lg border border-slate-700 space-y-1.5">
+                    <div class="flex justify-between items-center">
+                        <span class="text-sm font-bold text-brand-400 font-mono truncate pr-1">${escapeHtml(esp.codigo)}</span>
+                        <button onclick="deselectSpace()" class="text-xs text-white bg-slate-700 hover:bg-slate-600 px-2.5 py-1 rounded font-bold shrink-0">Volver</button>
+                    </div>
+                    <div>
+                        <button onclick="toggleRecogido()" class="w-full text-[11px] font-bold px-2 py-2 rounded-lg border transition-colors ${esp.recogido ? 'bg-emerald-600/90 text-white border-emerald-400/60' : 'bg-slate-900 text-slate-300 border-slate-600'}">${esp.recogido ? '✓ Recogido' : 'Marcar recogido'}</button>
+                    </div>
                 </div>
 
                 <div class="glass-panel p-2.5 rounded-xl space-y-2.5">
@@ -2171,6 +2275,7 @@
         }
 
         function isSpaceModifiedInSession(esp) {
+            if (esp.recogido) return true;
             const init = esp._initial || {};
             if (esp.uso !== init.uso) return true;
             if ((esp.nombre || '') !== (init.nombre || '')) return true;

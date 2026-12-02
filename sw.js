@@ -1,9 +1,9 @@
-/* Service worker — ARCH Campo v15.4
+/* Service worker — ARCH Campo v15.7
    · App propia: red primero (para recibir actualizaciones) y caché como respaldo offline.
    · Librerías CDN y fuentes: caché primero, se rellena en la primera carga con conexión. */
-const VERSION = 'arch-field-v15.4';
-const APP_SHELL = ['./', './index.html', './manifest.json', './css/app.css?v=15.4',
-  './js/utils.js?v=15.4', './js/security.js?v=15.4', './js/storage.js?v=15.4', './js/app.js?v=15.4',
+const VERSION = 'arch-field-v15.7';
+const APP_SHELL = ['./', './index.html', './manifest.json', './css/app.css?v=15.7',
+  './js/utils.js?v=15.7', './js/security.js?v=15.7', './js/storage.js?v=15.7', './js/app.js?v=15.7',
   './icons/icon-192.png', './icons/icon-512.png'];
 const CDN = [
   'https://cdn.tailwindcss.com',

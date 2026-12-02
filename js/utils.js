@@ -2,7 +2,7 @@
    utils.js — utilidades comunes: versión, avisos (toast),
    confirmaciones no bloqueantes e identificadores
    ============================================================ */
-const APP_VERSION = '15.4';
+const APP_VERSION = '15.7';
 
 function uid() {
     return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);

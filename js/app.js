@@ -1,4 +1,4 @@
-        const LISTA_USOS = ["Almacén", "Aparcamiento", "Aseo", "Aula", "Aula Infantil", "Aula Magna", "Biblioteca", "Capilla", "Circulaciones", "Cocina", "Comedor", "Departamento", "Despacho", "Gabinete Fisioterapia", "Gimnasio", "Instalaciones", "Laboratorio", "Laboratorio Investigación", "Multiusos", "Pista deportiva", "Sala de Lectura", "Sala de Reuniones", "Sala Trabajo", "Salón de Actos", "Secretaría", "Servicios", "Tutoría"];
+        const LISTA_USOS = ["Almacén", "Aparcamiento", "Aseo", "Aula", "Aula Infantil", "Aula Magna", "Biblioteca", "Capilla", "Circulaciones", "Clínicas", "Cocina", "Comedor", "Departamento", "Despacho", "Gabinete Fisioterapia", "Gimnasio", "Instalaciones", "Laboratorio", "Laboratorio Investigación", "Multiusos", "Pista deportiva", "Preclínicas", "Sala de Lectura", "Sala de Reuniones", "Sala Trabajo", "Salón de Actos", "Secretaría", "Servicios", "Tutoría"];
         
         const CAT_EQUIP = {
             "Accesos": ["Antena control accesos", "Lector mural", "Manilla electrónica", "Otros"],
@@ -14,7 +14,7 @@
             "IT - Pasillos": ["16/9", "Impresoras", "RACK", "Strech", "Tomas Red", "Video Wall", "WIFI", "Otros"],
             "IT - Salas Eventos": ["Cámara", "Micrófono", "Pantalla de proy.", "Tomas Red", "WIFI", "Otros"],
             "Laboratorios": ["Autoclaves", "Incubadoras", "Neveras", "Neveras -80º", "Vitrina Gases", "Otros"],
-            "Mobiliario": ["Armarios/Estanterías", "Bancos", "Camillas", "Mesas_Despacho", "Mesas_Lectura", "Mesas_Reunión", "Pizarras", "Pupitres", "Puestos_Lab", "Sillas_Aula", "Sillas_Confidente", "Sillas_Operativa", "Sillas_Taburete", "Sofás", "Sillones", "Taquillas", "Otros"],
+            "Mobiliario": ["Armarios/Estanterías", "Bancos", "Camillas", "Mesas_Despacho", "Mesas_Lectura", "Mesas_Reunión", "Pizarras", "Puesto Simul.", "Puestos_Lab", "Pupitres", "Sillas_Aula", "Sillas_Confidente", "Sillas_Operativa", "Sillas_Taburete", "Sillones", "Sillón Odont.", "Sofás", "Taquillas", "Otros"],
             "Seguridad": ["Cámara", "Detector magnético", "Detector volumétrico", "Otros"]
         };
 
@@ -25,7 +25,7 @@
             "GIMNASIO": "#84cc16", "INSTALACIONES": "#475569", "PISTA DEPORTIVA": "#65a30d", "SALA DE REUNIONES": "#8b5cf6",
             "SALA TRABAJO": "#d946ef", "SECRETARÍA": "#38bdf8", "GABINETE FISIOTERAPIA": "#14b8a6",
             "SALÓN DE ACTOS": "#ec4899", "CAPILLA": "#f43f5e", "COCINA": "#f97316", "SALA DE LECTURA": "#c084fc",
-            "TUTORÍA": "#60a5fa", "MULTIUSOS": "#d946ef", "SERVICIOS": "#ea580c", "DEFAULT": "#94a3b8"
+            "TUTORÍA": "#60a5fa", "MULTIUSOS": "#d946ef", "SERVICIOS": "#ea580c", "CLÍNICAS": "#2dd4bf", "CLINICAS": "#2dd4bf", "PRECLÍNICAS": "#38bdf8", "PRECLINICAS": "#38bdf8", "DEFAULT": "#94a3b8"
         };
 
         let floorsData = {};
@@ -42,21 +42,50 @@
         let currentSessionUser = { name: 'Modo Libre', role: 'operator', expiresAt: null };
 
         // --- FOTOS EXTERNAS ---
-        function handlePhotoDirectory(event) {
-            const files = event.target.files;
-            if(!files || files.length === 0) return;
-            globalExternalPhotosPool = [];
-            for(let i=0; i<files.length; i++) {
-                if(files[i].type.startsWith('image/')) {
-                    globalExternalPhotosPool.push({
-                        name: files[i].name,
-                        url: URL.createObjectURL(files[i]),
-                        isExternal: true
-                    });
-                }
+        const IMG_EXT = /\.(jpe?g|png|heic|heif|webp|gif)$/i;
+        const _codeRegexCache = new Map();
+
+        // ¿El nombre de archivo corresponde a este código de espacio?
+        // Compara el código completo: "A-1" ya no coincide con "A-12" ni con "A-10".
+        function photoMatchesSpace(name, codigo) {
+            if (!codigo) return false;
+            let re = _codeRegexCache.get(codigo);
+            if (!re) {
+                const esc = String(codigo).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                re = new RegExp('(^|[^A-Za-z0-9])' + esc + '([^A-Za-z0-9]|$)', 'i');
+                _codeRegexCache.set(codigo, re);
             }
-            alert(`¡Vinculación completada! Se han indexado ${globalExternalPhotosPool.length} fotografías localmente.`);
-            if(selectedSpaceIndex !== -1) renderSidebar();
+            return re.test(name);
+        }
+
+        // Fotos de la carpeta vinculada que pertenecen al espacio (sin duplicar las que ya están en la app)
+        function externalPhotosFor(esp) {
+            const own = new Set((esp.fotos || []).map(f => f.name));
+            return globalExternalPhotosPool.filter(p => photoMatchesSpace(p.name, esp.codigo) && !own.has(p.name));
+        }
+
+        function handlePhotoDirectory(event) {
+            const files = Array.from(event.target.files || []);
+            event.target.value = '';   // permite volver a vincular la misma carpeta para refrescarla
+            if (files.length === 0) return;
+            globalExternalPhotosPool.forEach(p => { try { URL.revokeObjectURL(p.url); } catch (e) {} });
+            globalExternalPhotosPool = [];
+            let skipped = 0;
+            files.forEach(f => {
+                // el tipo puede venir vacío (archivos de OneDrive aún sin descargar, .heic…): se mira también la extensión
+                if ((f.type && f.type.startsWith('image/')) || IMG_EXT.test(f.name)) {
+                    globalExternalPhotosPool.push({ name: f.name, url: URL.createObjectURL(f), isExternal: true });
+                } else skipped++;
+            });
+            const floor = currentFloorId ? floorsData[currentFloorId] : null;
+            let resumen = '';
+            if (floor && floor.espacios.length) {
+                const conFotos = floor.espacios.filter(e => (e.fotos && e.fotos.length) || externalPhotosFor(e).length).length;
+                resumen = `\n${conFotos} de ${floor.espacios.length} espacios de esta planta ya tienen fotos.`;
+            }
+            alert(`¡Vinculación completada! ${globalExternalPhotosPool.length} fotografías indexadas.` + resumen +
+                  (skipped ? `\n(${skipped} archivo(s) que no son imágenes se han ignorado.)` : ''));
+            if (selectedSpaceIndex !== -1) renderSidebar();
         }
 
         let historyStack = [];
@@ -264,7 +293,7 @@
             else if (["CAPILLA", "CAP", "SALÓN DE ACTOS", "SALON", "AULA MAGNA", "MULTIUSOS", "MULT"].includes(u)) r = 1.0;
             else if (["COCINA", "COC", "DEPARTAMENTO", "DESPACHO", "LABORATORIO INVESTIGACIÓN", "SECRETARÍA", "SERVICIOS", "SERV"].includes(u)) r = 10.0;
             else if (["COMEDOR", "COM"].includes(u)) r = 1.5;
-            else if (["LABORATORIO", "GIMNASIO", "PISTA DEPORTIVA"].includes(u)) r = 5.0;
+            else if (["LABORATORIO", "GIMNASIO", "PISTA DEPORTIVA", "CLÍNICAS", "CLINICAS", "PRECLÍNICAS", "PRECLINICAS"].includes(u)) r = 5.0;
             return r === 0.0 ? 0 : Math.floor(area / r);
         }
 
@@ -748,14 +777,33 @@
 
         function fitViewExtents() {
             if (!currentFloorId) return;
-            const spaces = floorsData[currentFloorId].espacios; if (spaces.length === 0) return;
+            const floor = floorsData[currentFloorId];
+            const spaces = floor.espacios || [];
             let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-            spaces.forEach(e => e.puntos.forEach(p => {
-                if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x;
-                if (p.y < minY) minY = p.y; if (p.y > maxY) maxY = p.y;
-            }));
+            if (spaces.length > 0) {
+                spaces.forEach(e => e.puntos.forEach(p => {
+                    if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x;
+                    if (p.y < minY) minY = p.y; if (p.y > maxY) maxY = p.y;
+                }));
+            } else if (floor.pdfLayer) {
+                const pdf = floor.pdfLayer;
+                const wImg = pdf.imgWidth || 1000, hImg = pdf.imgHeight || 1000;
+                const t = pdf.transform || computeDefaultPdfTransform(floor, wImg, hImg);
+                pdf.transform = t;
+                [
+                    pdfPixelToWorld(0, 0, t),
+                    pdfPixelToWorld(wImg, 0, t),
+                    pdfPixelToWorld(wImg, hImg, t),
+                    pdfPixelToWorld(0, hImg, t)
+                ].forEach(p => {
+                    if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x;
+                    if (p.y < minY) minY = p.y; if (p.y > maxY) maxY = p.y;
+                });
+            } else {
+                return;
+            }
             const vw = canvasCssW, vh = canvasCssH;
-            const w = maxX - minX || 1, h = maxY - minY || 1, pad = 60;
+            const w = maxX - minX || 1, h = maxY - minY || 1, pad = spaces.length > 0 ? 60 : 30;
             scale = Math.min((vw - pad * 2) / w, (vh - pad * 2) / h);
             offsetX = (vw - (w * scale)) / 2 - (minX * scale); offsetY = (vh - (h * scale)) / 2 + (maxY * scale);
             redrawAll();
@@ -778,14 +826,19 @@
             document.getElementById('btnModeSelect').className = m === 'select' ? 'px-2 py-1 rounded-md text-[11px] font-medium transition-all bg-brand-600 text-white shadow-sm' : 'px-2 py-1 rounded-md text-[11px] font-medium text-slate-300 hover:text-white transition-all';
             document.getElementById('btnModeDraw').className = m === 'draw' ? 'px-2 py-1 rounded-md text-[11px] font-medium transition-all bg-brand-600 text-white shadow-sm' : 'px-2 py-1 rounded-md text-[11px] font-medium text-slate-300 hover:text-white transition-all';
             document.getElementById('drawCanvas').style.cursor = m === 'draw' ? 'crosshair' : 'grab';
+
+            const sidebar = document.getElementById('sidebar');
             if (m === 'draw') {
+                closeVK();
+                if (sidebar) sidebar.classList.add('hidden');
                 document.getElementById('drawToolbar').classList.remove('hidden');
                 updateColorPaletteUI();
             } else {
+                if (sidebar) sidebar.classList.remove('hidden');
                 document.getElementById('drawToolbar').classList.add('hidden');
                 eraserCursorPos = null;
-                redrawAll();
             }
+            resizeCanvases();
         }
 
         function initCanvasEvents() {
@@ -1948,7 +2001,7 @@
                     </div>`;
             }).join('');
 
-            const matchingExternal = globalExternalPhotosPool.filter(p => p.name.includes(esp.codigo));
+            const matchingExternal = externalPhotosFor(esp);
             const allPhotos = [...(esp.fotos || []), ...matchingExternal];
 
             const fotosHTML = allPhotos.map((fotoObj, idx) => {
@@ -2135,7 +2188,7 @@
             const esp = floor.espacios[spaceIdx];
             if(!esp.fotos) esp.fotos = [];
 
-            const matchingExternal = globalExternalPhotosPool.filter(p => p.name.includes(esp.codigo));
+            const matchingExternal = externalPhotosFor(esp);
             const allPhotos = [...esp.fotos, ...matchingExternal];
             let maxNum = 0;
             allPhotos.forEach(p => {
@@ -2160,7 +2213,7 @@
                 src = c.b64; name = c.name;
             } else {
                 const esp = floor.espacios[selectedSpaceIndex]; if (!esp) return;
-                const ext = globalExternalPhotosPool.filter(p => p.name.includes(esp.codigo));
+                const ext = externalPhotosFor(esp);
                 const p = [...(esp.fotos || []), ...ext][idx]; if (!p) return;
                 src = p.isExternal ? p.url : p.b64; name = p.name;
             }
@@ -3508,7 +3561,7 @@
 
         function openPdfLayerModal() {
             if (!currentFloorId) {
-                alert('Carga primero un archivo CSV de planta para asociarle el plano PDF.');
+                document.getElementById('pdfFloorInput').click();
                 return;
             }
             const floor = floorsData[currentFloorId];
@@ -3569,7 +3622,7 @@
         async function handlePdfFloorUpload(event) {
             const file = event.target.files[0];
             event.target.value = '';
-            if (!file || !currentFloorId) return;
+            if (!file) return;
 
             if (typeof pdfjsLib === 'undefined') {
                 alert('Error: No se ha cargado la librería PDF.js para renderizar planos PDF.');
@@ -3606,7 +3659,7 @@
         }
 
         async function renderSelectedPdfPage(pageNumStr) {
-            if (!pendingPdfDoc || !currentFloorId) return;
+            if (!pendingPdfDoc) return;
             const pageNum = Math.max(1, Math.min(pendingPdfDoc.numPages || 1, parseInt(pageNumStr, 10) || 1));
             const page = await pendingPdfDoc.getPage(pageNum);
 
@@ -3621,6 +3674,23 @@
 
             await page.render({ canvasContext: tCtx, viewport }).promise;
             const imgDataUrl = tempCanvas.toDataURL('image/jpeg', 0.88);
+
+            let createdStandalone = false;
+            if (!currentFloorId) {
+                const baseName = (pendingPdfFile ? pendingPdfFile.name : 'Plano_PDF').replace(/\.[^/.]+$/, '');
+                const newId = `floor_pdf_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+                floorsData[newId] = {
+                    id: newId,
+                    nombre: baseName,
+                    espacios: [],
+                    anotaciones: [],
+                    capturas: [],
+                    csvVisible: true,
+                    pdfLayer: null
+                };
+                currentFloorId = newId;
+                createdStandalone = true;
+            }
 
             const floor = floorsData[currentFloorId];
             const prevOpacity = floor.pdfLayer?.opacity !== undefined ? floor.pdfLayer.opacity : 0.65;
@@ -3639,12 +3709,16 @@
             floor.pdfLayer = newLayer;
             savePdfAssociationByFloorName(floor.nombre, newLayer);
             scheduleAutosave();
-            updatePdfBarUI();
-            redrawAll();
             closePdfLayerModal();
 
-            if (await askConfirm(`PDF "${newLayer.name}" (pág. ${pageNum}) cargado.\n\n¿Quieres calibrarlo ahora tocando 2 puntos conocidos para alinearlo exactamente con los recintos CSV?`, { ok: 'Calibrar', cancel: 'Más tarde' })) {
-                startPdfTwoPointCalibration();
+            if (createdStandalone) {
+                updateFloorSelectorUI(currentFloorId);
+            } else {
+                updatePdfBarUI();
+                redrawAll();
+                if (floor.espacios.length > 0 && await askConfirm(`PDF "${newLayer.name}" (pág. ${pageNum}) cargado.\n\n¿Quieres calibrarlo ahora tocando 2 puntos conocidos para alinearlo exactamente con los recintos CSV?`, { ok: 'Calibrar', cancel: 'Más tarde' })) {
+                    startPdfTwoPointCalibration();
+                }
             }
         }
 
@@ -3663,6 +3737,10 @@
         function startPdfTwoPointCalibration() {
             if (!currentFloorId || !floorsData[currentFloorId].pdfLayer) {
                 alert('Primero importa un plano PDF en esta planta.');
+                return;
+            }
+            if (!floorsData[currentFloorId].espacios || floorsData[currentFloorId].espacios.length === 0) {
+                alert('Para calibrar 2 puntos necesitas tener cargado también el CSV de espacios de esta planta.');
                 return;
             }
             const floor = floorsData[currentFloorId];

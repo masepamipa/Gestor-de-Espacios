@@ -1,4 +1,4 @@
-# ARCH Campo v15.7
+# ARCH Campo v15.8
 
 ## Despliegue como PWA (recomendado)
 Sube TODA esta carpeta a un hosting con HTTPS (GitHub Pages, Netlify, tu servidor…).

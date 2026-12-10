@@ -232,6 +232,56 @@
         <img id="modalImg" src="" class="max-w-full max-h-[75vh] object-contain rounded-xl border border-slate-700 shadow-2xl">
     </div>
 
+    <!-- MODAL TOMA DE DATOS POR VOZ (OPENAI) -->
+    <div id="voiceDictationModal" class="hidden fixed inset-0 z-[105] bg-slate-950/95 backdrop-blur-sm flex flex-col items-center justify-center p-3">
+        <div class="bg-slate-900 border border-sky-500/40 rounded-2xl w-full max-w-lg p-4 shadow-2xl flex flex-col max-h-[92vh] space-y-3">
+            <div class="flex justify-between items-center border-b border-slate-800 pb-2.5 shrink-0">
+                <div>
+                    <h3 id="voiceSpaceHeader" class="text-sm font-bold text-sky-400 flex items-center gap-2">🎙️ Dictado por Voz</h3>
+                    <p class="text-[11px] text-slate-400">Dicta uso, nombre, aforo real o equipamiento del recinto</p>
+                </div>
+                <button onclick="closeVoiceDictationModal()" class="text-slate-400 hover:text-white bg-slate-800 px-2.5 py-1 rounded-lg text-xs font-bold">✕</button>
+            </div>
+
+            <!-- CONTROLES DE GRABACIÓN -->
+            <div class="bg-slate-950 border border-slate-800 rounded-xl p-3 flex flex-col items-center gap-2.5 shrink-0">
+                <div class="flex items-center justify-between w-full text-xs">
+                    <span id="voiceStatusText" class="text-slate-300 font-semibold">Listo para grabar</span>
+                    <span id="voiceRecordTimer" class="font-mono font-bold text-sky-400 bg-slate-900 border border-slate-800 px-2 py-0.5 rounded">00:00</span>
+                </div>
+                <button type="button" id="btnVoiceRecordToggle" onclick="toggleVoiceRecording()" class="w-full py-3 px-4 rounded-xl font-bold text-xs text-white bg-sky-600 hover:bg-sky-500 shadow-lg transition-all flex items-center justify-center gap-2">
+                    <span>🎙️</span><span>Iniciar Grabación de Voz</span>
+                </button>
+                <p class="text-[10px] text-slate-400 text-center leading-snug">Ejemplo: <em>"Nombre Aula 06, aforo real 28, veintitrés pupitres, treinta y tres sillas de aula, una pizarra, un quodus y un wifi"</em></p>
+            </div>
+
+            <!-- TRANSCRIPCIÓN EDITABLE -->
+            <div class="space-y-1.5 shrink-0">
+                <div class="flex items-center justify-between">
+                    <label class="text-[10px] font-bold text-slate-400 uppercase">Texto transcrito (puedes editarlo y re-analizar):</label>
+                    <button type="button" id="btnReprocessVoiceText" onclick="reprocessVoiceTranscriptText()" class="text-[10px] font-bold bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700 px-2 py-0.5 rounded">🔄 Analizar texto</button>
+                </div>
+                <textarea id="voiceTranscriptInput" rows="2" placeholder="Aquí aparecerá la transcripción de tu voz (o escribe directamente)..." class="w-full bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-xs text-white outline-none focus:border-sky-500 resize-none"></textarea>
+            </div>
+
+            <!-- RESULTADOS DETECTADOS PARA CONFIRMAR -->
+            <div class="flex-1 min-h-0 flex flex-col space-y-1.5">
+                <div class="flex items-center justify-between">
+                    <span class="text-[10px] font-bold text-slate-400 uppercase">Datos detectados para aplicar:</span>
+                    <span id="voiceDetectedCountBadge" class="text-[10px] font-bold bg-slate-800 text-slate-400 px-2 py-0.5 rounded-full">0 elementos</span>
+                </div>
+                <div id="voiceParsedPreviewBox" class="flex-1 overflow-y-auto bg-slate-950 border border-slate-800 rounded-xl p-2.5 space-y-1.5 min-h-[110px]">
+                    <div class="text-center text-xs text-slate-500 py-6">Pulsa el micrófono y dicta lo que ves en el espacio.</div>
+                </div>
+            </div>
+
+            <div class="border-t border-slate-800 pt-2.5 flex justify-end gap-2 shrink-0">
+                <button type="button" onclick="closeVoiceDictationModal()" class="bg-slate-800 hover:bg-slate-700 text-slate-200 px-3.5 py-2 rounded-xl text-xs font-bold">Cancelar</button>
+                <button type="button" id="btnApplyVoiceChanges" onclick="applyVoiceParsedChanges()" disabled class="bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white px-4 py-2 rounded-xl text-xs font-bold shadow-lg">✓ Aplicar al Espacio</button>
+            </div>
+        </div>
+    </div>
+
     <!-- MODAL REPORTE POR CORREO -->
     <div id="emailModal" class="hidden fixed inset-0 z-[100] bg-slate-950/95 backdrop-blur-sm flex flex-col items-center justify-center p-3">
         <div class="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-2xl p-4 shadow-2xl flex flex-col max-h-[94vh]">
@@ -448,6 +498,19 @@
                             <input type="text" id="generatedTokenOutput" readonly class="flex-1 bg-slate-900 border border-emerald-500/40 rounded-lg px-2.5 py-1.5 text-[11px] text-emerald-300 font-mono">
                             <button onclick="copyGeneratedToken()" class="bg-emerald-600 text-white px-3 py-1.5 rounded-lg text-xs font-bold">Copiar</button>
                         </div>
+                    </div>
+                </div>
+
+                <!-- 4. CLAVE API DE OPENAI (DICTADO POR VOZ) -->
+                <div class="bg-slate-950 border border-sky-500/30 rounded-xl p-3 space-y-2">
+                    <div class="flex items-center justify-between">
+                        <label class="text-xs font-bold text-sky-400">4. Clave API OpenAI (Dictado por Voz 🎙️)</label>
+                        <span id="openaiKeyStatusBadge" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-800 text-slate-400">Sin configurar</span>
+                    </div>
+                    <p class="text-[11px] text-slate-400 leading-snug">Permite dictar por voz el nombre, aforo y equipamiento de cada recinto. Queda protegida por el PIN Maestro.</p>
+                    <div class="flex gap-2">
+                        <input type="password" autocomplete="off" id="openaiApiKeyInput" placeholder="sk-... (pega tu clave API de OpenAI)" class="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white font-mono outline-none focus:border-sky-500">
+                        <button onclick="saveOpenAIApiKey()" class="bg-sky-600 hover:bg-sky-500 text-white px-3 py-1.5 rounded-lg text-xs font-bold shrink-0">Guardar</button>
                     </div>
                 </div>
 

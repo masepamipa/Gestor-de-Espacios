@@ -234,6 +234,14 @@ async function unlockPermissionsPanel() {
     }
 }
 
+const OPENAI_KEY_STORAGE = 'arch_openai_api_key';
+function getOpenAIApiKey() {
+    return (localStorage.getItem(OPENAI_KEY_STORAGE) || '').trim();
+}
+function hasOpenAIApiKey() {
+    return getOpenAIApiKey().length > 0;
+}
+
 function populatePermissionsFields() {
     const hasMaster = hasPin('master'), hasEntry = hasPin('entry');
     const mi = document.getElementById('masterPinInput'), ei = document.getElementById('entryPinInput');
@@ -259,6 +267,42 @@ function populatePermissionsFields() {
     } else {
         entryBadge.textContent = 'Acceso libre';
         entryBadge.className = 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-800 text-slate-400';
+    }
+
+    const oaiInput = document.getElementById('openaiApiKeyInput');
+    const oaiBadge = document.getElementById('openaiKeyStatusBadge');
+    if (oaiInput && oaiBadge) {
+        const key = getOpenAIApiKey();
+        oaiInput.value = '';
+        if (key) {
+            const masked = key.length > 10 ? `${key.slice(0, 5)}...${key.slice(-4)}` : 'Configurada';
+            oaiBadge.textContent = `Activa (${masked})`;
+            oaiBadge.className = 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30';
+            oaiInput.placeholder = 'Clave guardada · pega otra para sustituir o vacío para borrar';
+        } else {
+            oaiBadge.textContent = 'Sin configurar';
+            oaiBadge.className = 'text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-800 text-slate-400';
+            oaiInput.placeholder = 'sk-... (pega tu clave API de OpenAI)';
+        }
+    }
+}
+
+async function saveOpenAIApiKey() {
+    const inp = document.getElementById('openaiApiKeyInput');
+    if (!inp) return;
+    const val = inp.value.trim();
+    if (val) {
+        if (!val.startsWith('sk-') || val.length < 20) {
+            return alert('La clave API de OpenAI debe empezar por "sk-" y tener longitud válida.');
+        }
+        localStorage.setItem(OPENAI_KEY_STORAGE, val);
+        populatePermissionsFields();
+        alert('Clave API de OpenAI guardada de forma protegida. Ya puedes usar el dictado por voz 🎙️.');
+    } else if (hasOpenAIApiKey()) {
+        if (!await askConfirm('¿Eliminar la clave API de OpenAI guardada?', { ok: 'Eliminar', danger: true })) return;
+        localStorage.removeItem(OPENAI_KEY_STORAGE);
+        populatePermissionsFields();
+        alert('Clave API de OpenAI eliminada.');
     }
 }
 

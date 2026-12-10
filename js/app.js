@@ -5,12 +5,12 @@
             "Clima": ["Casette", "Difusor", "Fancoil conductos", "Rejilla", "Split", "Otros"],
             "Electricidad": ["Cuadro eléctrico", "SAIS", "Otros"],
             "Fontanería": ["Inodoro", "Lavabo", "Plato de ducha", "Urinario", "Vertedero", "Otros"],
-            "Iluminación": ["Aplique", "Downlight", "Halógeno LED", "Pantalla 120x60", "Pantalla 60x60", "Otros"],
+            "Iluminación": ["Aplique", "Downlight", "Fluorescente", "Halógeno LED", "Lineal", "Pantalla 120x60", "Pantalla 60x60", "Otros"],
             "Incendios": ["BIE", "Central de incendios", "Detector", "Extintor", "Pulsador", "Otros"],
-            "IT - Aulas": ["Altavoces", "Cámaras", "Micrófonos", "Ordenadores", "Pantalla Táctil principal", "Pantalla de Apoyo", "Proy. Pantalla de Tela", "RACK", "Toma Red", "WIFI", "Otros"],
+            "IT - Aulas": ["Altavoces", "Cámaras", "Micrófonos", "Ordenadores", "Pantalla Táctil principal", "Pantalla de Apoyo", "Proy. Pantalla de Tela", "Quodus", "RACK", "Toma Red", "WIFI", "Otros"],
             "IT - Cuartos Téc.": ["C.E. IT", "Electrónicas de red", "Grabadores", "RACK", "SAIs", "WIFI", "Otros"],
             "IT - Despachos": ["Escáneres", "Impresoras", "Pantallas Aux.", "Portátiles / PC", "WIFI", "Otros"],
-            "IT - Laboratorios": ["Pantalla Táctil principal", "Toma Red", "WIFI", "Otros"],
+            "IT - Lab. Clínicas": ["Pantalla Táctil principal", "Quodus", "Toma Red", "WIFI", "Otros"],
             "IT - Pasillos": ["16/9", "Impresoras", "RACK", "Strech", "Tomas Red", "Video Wall", "WIFI", "Otros"],
             "IT - Salas Eventos": ["Cámara", "Micrófono", "Pantalla de proy.", "Tomas Red", "WIFI", "Otros"],
             "Laboratorios": ["Autoclaves", "Incubadoras", "Neveras", "Neveras -80º", "Vitrina Gases", "Otros"],
@@ -27,6 +27,81 @@
             "SALÓN DE ACTOS": "#ec4899", "CAPILLA": "#f43f5e", "COCINA": "#f97316", "SALA DE LECTURA": "#c084fc",
             "TUTORÍA": "#60a5fa", "MULTIUSOS": "#d946ef", "SERVICIOS": "#ea580c", "CLÍNICAS": "#2dd4bf", "CLINICAS": "#2dd4bf", "PRECLÍNICAS": "#38bdf8", "PRECLINICAS": "#38bdf8", "DEFAULT": "#94a3b8"
         };
+
+        // --- CLAVES ÚNICAS DE EQUIPAMIENTO POR CATEGORÍA (EVITA DUPLICADOS ENTRE CATEGORÍAS) ---
+        function normalizeHeaderToken(str) {
+            return String(str || '')
+                .trim()
+                .replace(/ /g, '_')
+                .normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '')
+                .replace(/º/g, 'O')
+                .toUpperCase();
+        }
+
+        function makeEquipKey(cat, item) {
+            return `${String(cat || '').trim().toUpperCase()}::${String(item || '').trim().toUpperCase()}`;
+        }
+
+        const EQUIP_HEADER_MAP = (() => {
+            const byHeader = {};
+            const byExactKey = {};
+            const legacyUnique = {};
+            const legacyCount = {};
+            Object.keys(CAT_EQUIP).forEach(cat => {
+                CAT_EQUIP[cat].forEach(item => {
+                    const key = makeEquipKey(cat, item);
+                    const fullHdr = `${cat.replace(/ /g, '_')}_${item.replace(/ /g, '_')}`;
+                    const info = { key, cat, item, fullHeader: fullHdr };
+                    byHeader[fullHdr.toUpperCase()] = info;
+                    byHeader[normalizeHeaderToken(fullHdr)] = info;
+                    byExactKey[key] = info;
+                    const flat = item.toUpperCase();
+                    legacyCount[flat] = (legacyCount[flat] || 0) + 1;
+                    if (!legacyUnique[flat]) legacyUnique[flat] = info;
+                });
+            });
+            return { byHeader, byExactKey, legacyUnique, legacyCount };
+        })();
+
+        function resolveEquipKeyFromHeader(hdr) {
+            const raw = String(hdr || '').trim();
+            if (!raw) return null;
+            const hit = EQUIP_HEADER_MAP.byHeader[raw.toUpperCase()] || EQUIP_HEADER_MAP.byHeader[normalizeHeaderToken(raw)];
+            return hit ? hit.key : null;
+        }
+
+        function formatEquipKeyLabel(k) {
+            const up = String(k || '').trim().toUpperCase();
+            const info = EQUIP_HEADER_MAP.byExactKey[up];
+            if (info) return `${info.cat} · ${info.item}`;
+            if (up.includes('::')) {
+                const [c, it] = up.split('::');
+                return `${c} · ${it}`;
+            }
+            return k;
+        }
+
+        // Codifica texto a Windows-1252 (ANSI) para compatibilidad directa de tildes con AutoCAD LISP y Excel
+        function encodeCSVWindows1252(str) {
+            const cp1252Extras = {
+                0x20AC: 0x80, 0x201A: 0x82, 0x0192: 0x83, 0x201E: 0x84, 0x2026: 0x85,
+                0x2020: 0x86, 0x2021: 0x87, 0x02C6: 0x88, 0x2030: 0x89, 0x0160: 0x8A,
+                0x2039: 0x8B, 0x0152: 0x8C, 0x017D: 0x8E, 0x2018: 0x91, 0x2019: 0x92,
+                0x201C: 0x93, 0x201D: 0x94, 0x2022: 0x95, 0x2013: 0x96, 0x2014: 0x97,
+                0x02DC: 0x98, 0x2122: 0x99, 0x0161: 0x9A, 0x203A: 0x9B, 0x0153: 0x9C,
+                0x017E: 0x9E, 0x0178: 0x9F
+            };
+            const bytes = new Uint8Array(str.length);
+            for (let i = 0; i < str.length; i++) {
+                const code = str.charCodeAt(i);
+                if (code <= 0xFF) bytes[i] = code;
+                else if (cp1252Extras[code] !== undefined) bytes[i] = cp1252Extras[code];
+                else bytes[i] = 0x3F; // '?'
+            }
+            return bytes;
+        }
+
 
         let floorsData = {};
         let currentFloorId = null;
@@ -415,11 +490,13 @@
                 document.getElementById('vkPanel').classList.replace('max-w-xs', 'max-w-2xl'); 
                 const layout = [
                     ['1','2','3','4','5','6','7','8','9','0'],
+                    ['Á','É','Í','Ó','Ú','Ñ','Ü','/','(',')'],
                     ['Q','W','E','R','T','Y','U','I','O','P'],
                     ['A','S','D','F','G','H','J','K','L'],
-                    ['SHIFT','Z','X','C','V','B','N','M','-','BACK'],
-                    ['SPACE', 'ENTER']
+                    ['SHIFT','Z','X','C','V','B','N','M','.','BACK'],
+                    ['-', 'SPACE', 'ENTER']
                 ];
+                const alphaRe = /^[A-ZÁÉÍÓÚÜÑ]$/;
                 layout.forEach(row => {
                     const rowDiv = document.createElement('div'); rowDiv.className = "flex gap-1 justify-center";
                     row.forEach(key => {
@@ -430,12 +507,12 @@
                         else if (key === 'ENTER') { dispChar = 'OK'; flexClass = 'flex-[2] bg-emerald-600'; }
                         else if (key === 'BACK') { dispChar = '⌫'; }
                         else if (key === 'SHIFT') { dispChar = '⇧'; flexClass = isCaps ? 'flex-1 bg-brand-700' : 'flex-1 bg-slate-800'; }
-                        else if (key.length === 1 && key.match(/[A-Z]/)) { dispChar = isCaps ? key : key.toLowerCase(); }
-                        btn.className = `vk-btn py-2.5 text-sm ${flexClass}`; btn.innerHTML = dispChar;
+                        else if (alphaRe.test(key)) { dispChar = isCaps ? key : key.toLowerCase(); }
+                        btn.className = `vk-btn py-2 text-sm ${flexClass}`; btn.innerHTML = dispChar;
                         bindVkButtonAction(btn, () => {
                             if (key === 'SHIFT') toggleCaps();
                             else if (key === 'SPACE') vkType(' ');
-                            else vkType(key.length === 1 && key.match(/[A-Z]/) ? (isCaps ? key : key.toLowerCase()) : key);
+                            else vkType(alphaRe.test(key) ? (isCaps ? key : key.toLowerCase()) : key);
                         });
                         rowDiv.appendChild(btn);
                     }); container.appendChild(rowDiv);
@@ -458,8 +535,21 @@
             const cleaned = {};
             Object.entries(eqMap).forEach(([k, v]) => {
                 const up = String(k || '').trim().toUpperCase();
-                if (up && !NON_EQUIP_KEYS.has(up)) {
-                    cleaned[up] = v;
+                if (!up || NON_EQUIP_KEYS.has(up)) return;
+                if (up.includes('::')) {
+                    const migrated = up.startsWith('IT - LABORATORIOS::')
+                        ? 'IT - LAB. CLÍNICAS::' + up.slice('IT - LABORATORIOS::'.length)
+                        : up;
+                    cleaned[migrated] = v;
+                } else {
+                    const hdrKey = resolveEquipKeyFromHeader(up);
+                    if (hdrKey) {
+                        cleaned[hdrKey] = v;
+                    } else if (EQUIP_HEADER_MAP.legacyUnique[up]) {
+                        cleaned[EQUIP_HEADER_MAP.legacyUnique[up].key] = v;
+                    } else {
+                        cleaned[up] = v;
+                    }
                 }
             });
             return cleaned;
@@ -519,15 +609,14 @@
 
                     const qty = parseInt(cols[colIdx], 10);
                     if (!isNaN(qty) && qty > 0) {
-                        let rawKey = hdr.trim();
-                        if (rawKey.includes('_')) {
-                            const parts = rawKey.split('_');
-                            parts.shift();
-                            rawKey = parts.join('_');
-                        }
-                        const cleanKey = rawKey.toUpperCase();
-                        if (!NON_EQUIP_KEYS.has(cleanKey)) {
-                            space.equipamiento[cleanKey] = qty;
+                        const matchedKey = resolveEquipKeyFromHeader(hdr);
+                        if (matchedKey) {
+                            space.equipamiento[matchedKey] = qty;
+                        } else {
+                            let rawKey = hdr.trim().toUpperCase();
+                            if (!NON_EQUIP_KEYS.has(rawKey)) {
+                                space.equipamiento[rawKey] = qty;
+                            }
                         }
                     }
                 });
@@ -697,7 +786,7 @@
         function exportFloorCSVFile(floor) {
             if (!floor) return;
             const { filename, content } = buildFloorCSVData(floor);
-            const blob = new Blob([content], { type: 'text/csv;charset=utf-8;' });
+            const blob = new Blob([encodeCSVWindows1252(content)], { type: 'text/csv;charset=windows-1252;' });
             const a = document.createElement('a');
             a.href = URL.createObjectURL(blob);
             a.download = filename;
@@ -1328,7 +1417,7 @@
                     const itemClean = item.replace(/ /g, '_');
                     const fullHeader = `${catPrefix}_${itemClean}`;
                     headers.push(fullHeader);
-                    flatEquip.push({ rawKey: item.toUpperCase() }); 
+                    flatEquip.push({ rawKey: makeEquipKey(cat, item) }); 
                 });
             });
 
@@ -1364,7 +1453,7 @@
         function getAllMatrixFiles() {
             return Object.values(floorsData).map(floor => {
                 const { filename, content } = buildFloorCSVData(floor);
-                const blob = new Blob(["\uFEFF" + content], { type: 'text/csv;charset=utf-8;' });
+                const blob = new Blob([encodeCSVWindows1252(content)], { type: 'text/csv;charset=windows-1252;' });
                 const file = new File([blob], filename, { type: 'text/csv' });
                 return { filename, content, blob, file };
             });
@@ -1442,13 +1531,14 @@
                         if (oldQty !== newQty) {
                             const diff = newQty - oldQty;
                             const sign = diff > 0 ? `+${diff}` : `${diff}`;
+                            const dispLabel = formatEquipKeyLabel(k);
                             changes.push({
                                 type: 'equip',
-                                label: k,
+                                label: dispLabel,
                                 oldVal: `${oldQty} uds.`,
                                 newVal: `${newQty} uds. (${sign})`,
                                 diff: diff,
-                                text: `Equipamiento [${k}]: ${oldQty} → ${newQty} uds. (${sign})`
+                                text: `Equipamiento [${dispLabel}]: ${oldQty} → ${newQty} uds. (${sign})`
                             });
                         }
                     });
@@ -1979,15 +2069,15 @@
             }
 
             equipItems.sort((a, b) => {
-                const qa = equipSortSnapshot.activeKeys.has(a.toUpperCase()) ? 1 : 0;
-                const qb = equipSortSnapshot.activeKeys.has(b.toUpperCase()) ? 1 : 0;
+                const qa = equipSortSnapshot.activeKeys.has(makeEquipKey(activeEquipFilter, a)) ? 1 : 0;
+                const qb = equipSortSnapshot.activeKeys.has(makeEquipKey(activeEquipFilter, b)) ? 1 : 0;
                 if (qa > 0 && qb === 0) return -1;
                 if (qa === 0 && qb > 0) return 1;
                 return a.localeCompare(b);
             });
 
             const equipHTML = equipItems.map(item => {
-                const k = item.toUpperCase(), q = esp.equipamiento[k] || 0, act = q > 0;
+                const k = makeEquipKey(activeEquipFilter, item), q = esp.equipamiento[k] || 0, act = q > 0;
                 return `
                     <div class="p-1.5 rounded-lg border flex items-center justify-between ${act ? 'bg-brand-900/40 border-brand-500/50' : 'bg-slate-950 border-slate-800'}">
                         <span class="text-xs font-semibold flex-1 truncate pr-1.5 ${act?'text-white':'text-slate-300'}">${item}</span>
@@ -2026,8 +2116,9 @@
                         <span class="text-sm font-bold text-brand-400 font-mono truncate pr-1">${escapeHtml(esp.codigo)}</span>
                         <button onclick="deselectSpace()" class="text-xs text-white bg-slate-700 hover:bg-slate-600 px-2.5 py-1 rounded font-bold shrink-0">Volver</button>
                     </div>
-                    <div>
+                    <div class="grid grid-cols-2 gap-1.5">
                         <button onclick="toggleRecogido()" class="w-full text-[11px] font-bold px-2 py-2 rounded-lg border transition-colors ${esp.recogido ? 'bg-emerald-600/90 text-white border-emerald-400/60' : 'bg-slate-900 text-slate-300 border-slate-600'}">${esp.recogido ? '✓ Recogido' : 'Marcar recogido'}</button>
+                        <button onclick="openVoiceDictationModal()" class="w-full text-[11px] font-bold px-2 py-2 rounded-lg border bg-sky-700/90 hover:bg-sky-600 text-white border-sky-400/50 shadow flex items-center justify-center gap-1">🎙️ Dictar Voz</button>
                     </div>
                 </div>
 
@@ -2291,7 +2382,7 @@
             const floor = floorsData[currentFloorId];
             const { filename, content } = buildFloorCSVData(floor);
 
-            const blob = new Blob([content], { type: 'text/csv;charset=utf-8;' });
+            const blob = new Blob([encodeCSVWindows1252(content)], { type: 'text/csv;charset=windows-1252;' });
             const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = filename; a.click();
         }
 
@@ -2314,9 +2405,11 @@
             Object.keys(CAT_EQUIP).forEach(cat => {
                 const theme = getEquipThemeGroup(cat);
                 CAT_EQUIP[cat].forEach(item => {
-                    const key = item.toUpperCase();
-                    if (!map[key]) {
-                        map[key] = { label: item, category: cat, theme: theme };
+                    const compKey = makeEquipKey(cat, item);
+                    map[compKey] = { label: item, category: cat, theme: theme };
+                    const flatKey = item.toUpperCase();
+                    if (!map[flatKey]) {
+                        map[flatKey] = { label: item, category: cat, theme: theme };
                     }
                 });
             });
@@ -2878,7 +2971,7 @@
                     Object.keys(CAT_EQUIP).forEach(catName => {
                         const itemsInCat = [];
                         CAT_EQUIP[catName].forEach(itemLabel => {
-                            const k = itemLabel.toUpperCase();
+                            const k = makeEquipKey(catName, itemLabel);
                             const qty = esp.equipamiento[k] || 0;
                             if (qty > 0) {
                                 itemsInCat.push(`${itemLabel}: ${qty}`);
@@ -3851,3 +3944,462 @@ function solveSimilarityTransformFromTwoPoints(u1, w1, u2, w2) {
     return { a, b, c, d, tx, ty };
 }
     
+
+        // =========================================================================
+        // MÓDULO DE TOMA DE DATOS POR VOZ CON API DE OPENAI (TRANSCRIPCIÓN + JSON)
+        // =========================================================================
+        let voiceMediaRecorder = null;
+        let voiceAudioChunks = [];
+        let voiceMediaStream = null;
+        let voiceRecordInterval = null;
+        let voiceRecordStartTime = 0;
+        let voiceIsRecording = false;
+        let voiceParsedProposal = null;
+
+        function openVoiceDictationModal() {
+            if (!currentFloorId || selectedSpaceIndex === -1) {
+                alert('Selecciona primero un espacio en el plano para dictar sus datos.');
+                return;
+            }
+            const apiKey = (typeof getOpenAIApiKey === 'function') ? getOpenAIApiKey() : (localStorage.getItem('arch_openai_api_key') || '').trim();
+            if (!apiKey) {
+                alert('Configura primero tu clave API de OpenAI en el panel de Permisos (🔐).');
+                return;
+            }
+            closeVK();
+            const esp = floorsData[currentFloorId].espacios[selectedSpaceIndex];
+            document.getElementById('voiceSpaceHeader').textContent = `🎙️ Dictado por Voz — ${esp.codigo} (${esp.uso})`;
+            document.getElementById('voiceTranscriptInput').value = '';
+            voiceParsedProposal = null;
+            resetVoiceRecordingUI();
+            renderVoiceParsedPreview(null);
+            document.getElementById('voiceDictationModal').classList.remove('hidden');
+        }
+
+        function closeVoiceDictationModal() {
+            stopVoiceStreamCleanup();
+            document.getElementById('voiceDictationModal').classList.add('hidden');
+        }
+
+        function stopVoiceStreamCleanup() {
+            clearInterval(voiceRecordInterval);
+            voiceRecordInterval = null;
+            voiceIsRecording = false;
+            if (voiceMediaRecorder && voiceMediaRecorder.state !== 'inactive') {
+                try { voiceMediaRecorder.stop(); } catch (e) {}
+            }
+            voiceMediaRecorder = null;
+            if (voiceMediaStream) {
+                try { voiceMediaStream.getTracks().forEach(t => t.stop()); } catch (e) {}
+                voiceMediaStream = null;
+            }
+        }
+
+        function resetVoiceRecordingUI(statusMsg = 'Listo para grabar') {
+            const btn = document.getElementById('btnVoiceRecordToggle');
+            const st = document.getElementById('voiceStatusText');
+            const tm = document.getElementById('voiceRecordTimer');
+            if (st) {
+                st.textContent = statusMsg;
+                st.className = 'text-slate-300 font-semibold';
+            }
+            if (tm) tm.textContent = '00:00';
+            if (btn) {
+                btn.disabled = false;
+                btn.className = 'w-full py-3 px-4 rounded-xl font-bold text-xs text-white bg-sky-600 hover:bg-sky-500 shadow-lg transition-all flex items-center justify-center gap-2';
+                btn.innerHTML = '<span>🎙️</span><span>Iniciar Grabación de Voz</span>';
+            }
+        }
+
+        function getSupportedAudioMimeInfo() {
+            if (typeof MediaRecorder === 'undefined') return { mimeType: '', ext: 'webm' };
+            const candidates = [
+                { mimeType: 'audio/mp4', ext: 'mp4' },
+                { mimeType: 'audio/webm;codecs=opus', ext: 'webm' },
+                { mimeType: 'audio/webm', ext: 'webm' },
+                { mimeType: 'audio/ogg;codecs=opus', ext: 'ogg' },
+                { mimeType: 'audio/aac', ext: 'm4a' }
+            ];
+            for (const c of candidates) {
+                if (MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(c.mimeType)) {
+                    return c;
+                }
+            }
+            return { mimeType: '', ext: 'webm' };
+        }
+
+        async function toggleVoiceRecording() {
+            if (voiceIsRecording) {
+                // Detener grabación y lanzar procesamiento
+                voiceIsRecording = false;
+                clearInterval(voiceRecordInterval);
+                const btn = document.getElementById('btnVoiceRecordToggle');
+                const st = document.getElementById('voiceStatusText');
+                if (st) {
+                    st.textContent = '⏳ Transcribiendo y analizando...';
+                    st.className = 'text-amber-300 font-bold animate-pulse';
+                }
+                if (btn) {
+                    btn.disabled = true;
+                    btn.className = 'w-full py-3 px-4 rounded-xl font-bold text-xs text-slate-300 bg-slate-800 border border-slate-700 flex items-center justify-center gap-2';
+                    btn.innerHTML = '<span>⏳</span><span>Procesando audio con OpenAI...</span>';
+                }
+                if (voiceMediaRecorder && voiceMediaRecorder.state !== 'inactive') {
+                    voiceMediaRecorder.stop();
+                }
+                return;
+            }
+
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                alert('Tu navegador no permite acceso directo al micrófono en este contexto (usa HTTPS).');
+                return;
+            }
+
+            try {
+                voiceAudioChunks = [];
+                voiceMediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                const mimeInfo = getSupportedAudioMimeInfo();
+                voiceMediaRecorder = mimeInfo.mimeType
+                    ? new MediaRecorder(voiceMediaStream, { mimeType: mimeInfo.mimeType })
+                    : new MediaRecorder(voiceMediaStream);
+
+                voiceMediaRecorder.ondataavailable = (ev) => {
+                    if (ev.data && ev.data.size > 0) voiceAudioChunks.push(ev.data);
+                };
+
+                voiceMediaRecorder.onstop = async () => {
+                    const actualMime = (voiceMediaRecorder && voiceMediaRecorder.mimeType) || mimeInfo.mimeType || 'audio/webm';
+                    const ext = actualMime.includes('mp4') || actualMime.includes('m4a') || actualMime.includes('aac')
+                        ? 'mp4'
+                        : (actualMime.includes('ogg') ? 'ogg' : 'webm');
+                    if (voiceMediaStream) {
+                        try { voiceMediaStream.getTracks().forEach(t => t.stop()); } catch (e) {}
+                        voiceMediaStream = null;
+                    }
+                    const audioBlob = new Blob(voiceAudioChunks, { type: actualMime });
+                    voiceAudioChunks = [];
+                    if (audioBlob.size < 250) {
+                        resetVoiceRecordingUI('Audio demasiado corto');
+                        return;
+                    }
+                    await processRecordedAudioWithOpenAI(audioBlob, ext);
+                };
+
+                voiceMediaRecorder.start();
+                voiceIsRecording = true;
+                voiceRecordStartTime = Date.now();
+
+                const btn = document.getElementById('btnVoiceRecordToggle');
+                const st = document.getElementById('voiceStatusText');
+                if (st) {
+                    st.textContent = '🔴 Grabando voz...';
+                    st.className = 'text-rose-400 font-bold animate-pulse';
+                }
+                if (btn) {
+                    btn.disabled = false;
+                    btn.className = 'w-full py-3 px-4 rounded-xl font-bold text-xs text-white bg-rose-600 hover:bg-rose-500 shadow-lg transition-all flex items-center justify-center gap-2';
+                    btn.innerHTML = '<span>⏹️</span><span>Detener y Analizar</span>';
+                }
+
+                voiceRecordInterval = setInterval(() => {
+                    const secs = Math.floor((Date.now() - voiceRecordStartTime) / 1000);
+                    const mm = String(Math.floor(secs / 60)).padStart(2, '0');
+                    const ss = String(secs % 60).padStart(2, '0');
+                    const tm = document.getElementById('voiceRecordTimer');
+                    if (tm) tm.textContent = `${mm}:${ss}`;
+                }, 300);
+            } catch (err) {
+                stopVoiceStreamCleanup();
+                resetVoiceRecordingUI('Error de micrófono');
+                alert('No se pudo acceder al micrófono: ' + err.message);
+            }
+        }
+
+        async function transcribeBlobOpenAI(audioBlob, ext, apiKey, modelName) {
+            const fd = new FormData();
+            fd.append('file', audioBlob, `dictado.${ext}`);
+            fd.append('model', modelName);
+            fd.append('language', 'es');
+            const resp = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+                method: 'POST',
+                headers: { 'Authorization': `Bearer ${apiKey}` },
+                body: fd
+            });
+            if (!resp.ok) {
+                const errTxt = await resp.text();
+                throw new Error(`HTTP ${resp.status}: ${errTxt}`);
+            }
+            const data = await resp.json();
+            return (data.text || '').trim();
+        }
+
+        async function processRecordedAudioWithOpenAI(audioBlob, ext) {
+            const apiKey = (typeof getOpenAIApiKey === 'function') ? getOpenAIApiKey() : (localStorage.getItem('arch_openai_api_key') || '').trim();
+            if (!apiKey) {
+                resetVoiceRecordingUI('Falta clave API');
+                return;
+            }
+            try {
+                let transcript = '';
+                try {
+                    transcript = await transcribeBlobOpenAI(audioBlob, ext, apiKey, 'gpt-4o-mini-transcribe');
+                } catch (e1) {
+                    transcript = await transcribeBlobOpenAI(audioBlob, ext, apiKey, 'whisper-1');
+                }
+                document.getElementById('voiceTranscriptInput').value = transcript;
+                if (!transcript) {
+                    resetVoiceRecordingUI('No se detectó voz');
+                    return;
+                }
+                await parseVoiceTranscriptWithOpenAI(transcript, apiKey);
+            } catch (err) {
+                resetVoiceRecordingUI('Error al transcribir');
+                alert('Error en la transcripción de voz: ' + err.message);
+            }
+        }
+
+        async function reprocessVoiceTranscriptText() {
+            const text = (document.getElementById('voiceTranscriptInput').value || '').trim();
+            if (!text) {
+                alert('Escribe o dicta primero un texto para analizar.');
+                return;
+            }
+            const apiKey = (typeof getOpenAIApiKey === 'function') ? getOpenAIApiKey() : (localStorage.getItem('arch_openai_api_key') || '').trim();
+            if (!apiKey) {
+                alert('Configura primero tu clave API de OpenAI en el panel de Permisos (🔐).');
+                return;
+            }
+            const st = document.getElementById('voiceStatusText');
+            if (st) {
+                st.textContent = '⏳ Analizando texto...';
+                st.className = 'text-amber-300 font-bold animate-pulse';
+            }
+            await parseVoiceTranscriptWithOpenAI(text, apiKey);
+        }
+
+        async function parseVoiceTranscriptWithOpenAI(transcript, apiKey) {
+            if (!currentFloorId || selectedSpaceIndex === -1) return;
+            const esp = floorsData[currentFloorId].espacios[selectedSpaceIndex];
+
+            const catalogLines = Object.keys(CAT_EQUIP).map(cat => `- "${cat}": [${CAT_EQUIP[cat].map(i => `"${i}"`).join(', ')}]`).join('
+');
+
+            const systemPrompt = `Eres un asistente técnico de inventario arquitectónico y equipamiento universitario/hospitalario en España.
+Tu tarea es extraer de un dictado de voz en español los datos de un recinto y devolver EXCLUSIVAMENTE un objeto JSON válido con esta estructura:
+{
+  "uso": string | null,
+  "nombre": string | null,
+  "ocuReal": integer | null,
+  "codReal": string | null,
+  "codIt": string | null,
+  "sigma": string | null,
+  "bul": string | null,
+  "equipamiento": [
+    { "category": string, "item": string, "qty": integer, "mode": "set" | "add" }
+  ]
+}
+
+REGLAS ESTRICTAS:
+1. "uso": solo si el usuario indica explícitamente cambiar el tipo/uso del espacio; debe ser exactamente uno de: ${JSON.stringify(LISTA_USOS)}. Si no lo menciona, pon null.
+2. "nombre", "ocuReal", "codReal", "codIt", "sigma", "bul": solo si se dictan explícitamente; si no, null.
+3. "equipamiento": cada elemento DEBE usar una "category" exacta y un "item" exacto del catálogo permitido:
+${catalogLines}
+4. Desambiguación de elementos repetidos en varias categorías según el uso actual del espacio ("${esp.uso}"):
+   - Si el uso es "Aula", "Aula Infantil" o "Aula Magna", los elementos IT ("WIFI", "Quodus", "Pantalla Táctil principal", "Toma Red", "RACK", "Cámaras", "Micrófonos", "Altavoces", "Ordenadores") van en "IT - Aulas".
+   - Si el uso es "Clínicas", "Preclínicas", "Laboratorio" o "Laboratorio Investigación", los elementos IT ("WIFI", "Quodus", "Pantalla Táctil principal", "Toma Red") van en "IT - Lab. Clínicas", y equipamiento clínico/laboratorio ("Autoclaves", "Incubadoras", "Neveras", "Neveras -80º", "Vitrina Gases") en "Laboratorios", mientras "Sillón Odont." y "Puesto Simul." van en "Mobiliario".
+   - Si el uso es "Despacho", "Departamento", "Secretaría" o "Tutoría", los IT ("WIFI", "Impresoras", "Escáneres", "Pantallas Aux.", "Portátiles / PC") van en "IT - Despachos".
+   - Si el uso es "Circulaciones", los IT ("WIFI", "Impresoras", "RACK", "Tomas Red", "Video Wall") van en "IT - Pasillos" y "Cámara" en "Seguridad" salvo que indique eventos.
+   - Si el uso es "Salón de Actos" o "Multiusos", los IT van en "IT - Salas Eventos".
+   - Si el uso es "Instalaciones", los IT van en "IT - Cuartos Téc.".
+   - No dupliques nunca un mismo elemento en varias categorías salvo que el usuario lo pida expresamente.
+5. "mode": usa "add" si el usuario dice "añade", "suma", "pon X más"; usa "set" en el resto de casos ("hay 20 sillas", "veintitrés pupitres", "pon 2 pizarras").`;
+
+            const userPrompt = `Espacio actual: Código="${esp.codigo}", Uso actual="${esp.uso}", Nombre actual="${esp.nombre || ''}", Aforo Real actual=${esp.ocuReal || 0}.
+Transcripción del dictado: "${transcript}"`;
+
+            try {
+                const resp = await fetch('https://api.openai.com/v1/chat/completions', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Authorization': `Bearer ${apiKey}`
+                    },
+                    body: JSON.stringify({
+                        model: 'gpt-4o-mini',
+                        temperature: 0.1,
+                        response_format: { type: 'json_object' },
+                        messages: [
+                            { role: 'system', content: systemPrompt },
+                            { role: 'user', content: userPrompt }
+                        ]
+                    })
+                });
+
+                if (!resp.ok) {
+                    const errTxt = await resp.text();
+                    throw new Error(`HTTP ${resp.status}: ${errTxt}`);
+                }
+
+                const result = await resp.json();
+                const rawJson = result.choices?.[0]?.message?.content || '{}';
+                const parsed = JSON.parse(rawJson);
+
+                voiceParsedProposal = buildValidatedVoiceProposal(esp, parsed);
+                resetVoiceRecordingUI('✓ Análisis completado');
+                renderVoiceParsedPreview(voiceParsedProposal);
+            } catch (err) {
+                resetVoiceRecordingUI('Error al analizar');
+                alert('Error interpretando los datos con OpenAI: ' + err.message);
+            }
+        }
+
+        function buildValidatedVoiceProposal(esp, parsed) {
+            const items = [];
+
+            if (parsed.uso && LISTA_USOS.includes(parsed.uso) && parsed.uso !== esp.uso) {
+                items.push({ kind: 'field', field: 'uso', label: 'Uso', oldVal: esp.uso, newVal: parsed.uso, checked: true });
+            }
+            if (typeof parsed.nombre === 'string' && parsed.nombre.trim() !== '' && parsed.nombre.trim() !== (esp.nombre || '')) {
+                items.push({ kind: 'field', field: 'nombre', label: 'Nombre', oldVal: esp.nombre || '(vacío)', newVal: parsed.nombre.trim(), checked: true });
+            }
+            if (parsed.ocuReal !== null && parsed.ocuReal !== undefined && !isNaN(parseInt(parsed.ocuReal, 10))) {
+                const newOcu = Math.max(0, parseInt(parsed.ocuReal, 10));
+                if (newOcu !== (esp.ocuReal || 0)) {
+                    items.push({ kind: 'field', field: 'ocuReal', label: 'Aforo Real', oldVal: `${esp.ocuReal || 0}`, newVal: `${newOcu}`, rawNum: newOcu, checked: true });
+                }
+            }
+            const codeFields = [
+                { key: 'codReal', label: 'Cód. REAL' },
+                { key: 'codIt', label: 'Cód. IT' },
+                { key: 'sigma', label: 'SIGMA' },
+                { key: 'bul', label: 'BULLET' }
+            ];
+            codeFields.forEach(cf => {
+                if (typeof parsed[cf.key] === 'string' && parsed[cf.key].trim() !== '' && parsed[cf.key].trim() !== (esp[cf.key] || '')) {
+                    items.push({ kind: 'field', field: cf.key, label: cf.label, oldVal: esp[cf.key] || '-', newVal: parsed[cf.key].trim(), checked: true });
+                }
+            });
+
+            if (Array.isArray(parsed.equipamiento)) {
+                parsed.equipamiento.forEach(eq => {
+                    if (!eq || !eq.category || !eq.item) return;
+                    const catList = CAT_EQUIP[eq.category];
+                    if (!catList || !catList.includes(eq.item)) return;
+                    const qty = parseInt(eq.qty, 10);
+                    if (isNaN(qty) || qty < 0) return;
+
+                    const fullKey = makeEquipKey(eq.category, eq.item);
+                    const oldQty = esp.equipamiento[fullKey] || 0;
+                    const mode = eq.mode === 'add' ? 'add' : 'set';
+                    const finalQty = mode === 'add' ? (oldQty + qty) : qty;
+
+                    items.push({
+                        kind: 'equip',
+                        fullKey,
+                        category: eq.category,
+                        item: eq.item,
+                        oldQty,
+                        finalQty,
+                        mode,
+                        checked: true
+                    });
+                });
+            }
+
+            return items;
+        }
+
+        function renderVoiceParsedPreview(proposal) {
+            const box = document.getElementById('voiceParsedPreviewBox');
+            const badge = document.getElementById('voiceDetectedCountBadge');
+            const applyBtn = document.getElementById('btnApplyVoiceChanges');
+
+            if (!proposal) {
+                badge.textContent = '0 elementos';
+                applyBtn.disabled = true;
+                box.innerHTML = '<div class="text-center text-xs text-slate-500 py-6">Pulsa el micrófono y dicta lo que ves en el espacio.</div>';
+                return;
+            }
+
+            badge.textContent = `${proposal.length} ${proposal.length === 1 ? 'cambio' : 'cambios'}`;
+            if (proposal.length === 0) {
+                applyBtn.disabled = true;
+                box.innerHTML = '<div class="text-center text-xs text-amber-300/90 py-5">No se detectaron cambios nuevos respecto a los datos actuales del recinto.</div>';
+                return;
+            }
+
+            applyBtn.disabled = false;
+            box.innerHTML = proposal.map((item, idx) => {
+                if (item.kind === 'field') {
+                    return `
+                        <label class="flex items-center justify-between gap-2 bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 cursor-pointer text-xs">
+                            <div class="flex items-center gap-2 min-w-0">
+                                <input type="checkbox" ${item.checked ? 'checked' : ''} onchange="toggleVoiceProposalItem(${idx}, this.checked)" class="accent-sky-500 w-4 h-4 rounded shrink-0">
+                                <span class="font-bold text-slate-200">${escapeHtml(item.label)}:</span>
+                                <span class="text-slate-400 truncate">${escapeHtml(item.oldVal)}</span>
+                                <span class="text-slate-500">→</span>
+                                <span class="font-bold text-sky-300 truncate">${escapeHtml(item.newVal)}</span>
+                            </div>
+                        </label>`;
+                } else {
+                    const modeTag = item.mode === 'add' ? ' (+suma)' : '';
+                    return `
+                        <label class="flex items-center justify-between gap-2 bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-2 cursor-pointer text-xs">
+                            <div class="flex items-center gap-2 min-w-0">
+                                <input type="checkbox" ${item.checked ? 'checked' : ''} onchange="toggleVoiceProposalItem(${idx}, this.checked)" class="accent-emerald-500 w-4 h-4 rounded shrink-0">
+                                <div class="min-w-0">
+                                    <div class="font-bold text-white truncate">${escapeHtml(item.item)} <span class="text-[10px] font-normal text-slate-400">(${escapeHtml(item.category)})</span></div>
+                                    <div class="text-[10px] text-slate-400">${item.oldQty} uds. → <strong class="text-emerald-400">${item.finalQty} uds.</strong>${modeTag}</div>
+                                </div>
+                            </div>
+                        </label>`;
+                }
+            }).join('');
+        }
+
+        function toggleVoiceProposalItem(idx, checked) {
+            if (!voiceParsedProposal || !voiceParsedProposal[idx]) return;
+            voiceParsedProposal[idx].checked = checked;
+            const anyChecked = voiceParsedProposal.some(x => x.checked);
+            document.getElementById('btnApplyVoiceChanges').disabled = !anyChecked;
+        }
+
+        function applyVoiceParsedChanges() {
+            if (!currentFloorId || selectedSpaceIndex === -1 || !voiceParsedProposal) return;
+            const selected = voiceParsedProposal.filter(x => x.checked);
+            if (selected.length === 0) return;
+
+            saveState(true);
+            const esp = floorsData[currentFloorId].espacios[selectedSpaceIndex];
+            let usoChanged = false;
+            let lastCat = null;
+
+            selected.forEach(item => {
+                if (item.kind === 'field') {
+                    if (item.field === 'ocuReal') {
+                        esp.ocuReal = item.rawNum;
+                    } else {
+                        esp[item.field] = item.newVal;
+                        if (item.field === 'uso') usoChanged = true;
+                    }
+                } else if (item.kind === 'equip') {
+                    if (item.finalQty > 0) {
+                        esp.equipamiento[item.fullKey] = item.finalQty;
+                        equipSortSnapshot.activeKeys.add(item.fullKey);
+                    } else {
+                        delete esp.equipamiento[item.fullKey];
+                    }
+                    lastCat = item.category;
+                }
+            });
+
+            if (lastCat && CAT_EQUIP[lastCat]) {
+                activeEquipFilter = lastCat;
+            }
+
+            scheduleAutosave();
+            closeVoiceDictationModal();
+            renderSidebar();
+            if (usoChanged) redrawAll();
+            showToast(`✓ ${selected.length} dato(s) aplicados por voz en ${esp.codigo}`);
+        }

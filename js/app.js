@@ -2393,11 +2393,15 @@
         let xlSelectedScopeMode = 'all_floor';
         let xlCustomSelectedSpaceIndices = new Set();
 
+        const ALL_INVENTORY_GROUPS = [
+            'Accesos', 'Clima', 'Electricidad', 'Fontanería', 'Iluminación',
+            'Incendios', 'Laboratorios', 'Mobiliario', 'Seguridad', 'Sistemas IT'
+        ];
+
         function getEquipThemeGroup(catName) {
-            if (catName === 'Mobiliario') return 'Mobiliario';
-            if (catName === 'Laboratorios') return 'Laboratorios';
-            if (catName.startsWith('IT -')) return 'Sistemas IT';
-            return 'Mantenimiento';
+            const c = String(catName || '').trim();
+            if (c.startsWith('IT -') || c.toUpperCase() === 'SISTEMAS IT') return 'Sistemas IT';
+            return c || 'Otros';
         }
 
         const EQUIP_CANONICAL_INFO = (() => {
@@ -3113,7 +3117,7 @@
             // 5. TABLA: INVENTARIO (Desglose por espacio + Celdas combinadas + Resumen Total)
             // -----------------------------------------------------------------
             if (tableType === 'Inventario') {
-                const allowedGroups = new Set(invSelectedGroups || ['Mobiliario', 'Laboratorios', 'Sistemas IT', 'Mantenimiento']);
+                const allowedGroups = new Set(invSelectedGroups || ALL_INVENTORY_GROUPS);
                 const detailRows = [];
 
                 records.forEach(rec => {
@@ -3126,7 +3130,7 @@
                         const info = EQUIP_CANONICAL_INFO[upKey] || {
                             label: rawKey,
                             category: 'Otros',
-                            theme: 'Mantenimiento'
+                            theme: 'Otros'
                         };
                         if (!allowedGroups.has(info.theme)) return;
 
@@ -3279,33 +3283,72 @@
                     applyCellBorder(cell, 'medium', 'thin', 'thin', 'thin', palette.borderStrong);
                 });
 
-                const sumDataStart = summaryStartRow + 1;
-                summaryList.forEach((item, idx) => {
-                    const rIdx = sumDataStart + idx;
-                    const row = ws.getRow(rIdx);
-                    row.height = 19;
-                    const vals = includePlantCol
-                        ? ['', idx + 1, item.theme, item.item, item.totalQty]
-                        : [idx + 1, item.theme, item.item, item.totalQty];
-                    vals.forEach((v, cIdx) => {
-                        const cell = row.getCell(cIdx + 1);
-                        cell.value = v;
-                        cell.font = { name: 'Calibri', size: 9.5, color: { argb: 'FF1E293B' } };
-                        if (idx % 2 === 1) cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: palette.zebraBg } };
-                        if (cIdx === numCols - 1) {
-                            cell.alignment = { vertical: 'middle', horizontal: 'right' };
-                            cell.numFmt = '#,##0';
-                        } else if (cIdx <= colOffset + 1) {
-                            cell.alignment = { vertical: 'middle', horizontal: 'center' };
-                        } else {
-                            cell.alignment = { vertical: 'middle', horizontal: 'left' };
-                        }
+                // Agrupar el resumen por tema (con cabecera + subtotal por cada grupo y TOTAL GENERAL al pie)
+                const themeGroupsOrder = [];
+                const themeGroupsMap = {};
+                summaryList.forEach(entry => {
+                    if (!themeGroupsMap[entry.theme]) {
+                        themeGroupsMap[entry.theme] = [];
+                        themeGroupsOrder.push(entry.theme);
+                    }
+                    themeGroupsMap[entry.theme].push(entry);
+                });
+
+                let curSumRow = summaryStartRow + 1;
+                const groupHeaderRows = [];
+
+                themeGroupsOrder.forEach(themeName => {
+                    const grpItems = themeGroupsMap[themeName];
+                    const grpHdrRowIdx = curSumRow;
+                    groupHeaderRows.push(grpHdrRowIdx);
+                    const firstItemRow = grpHdrRowIdx + 1;
+                    const lastItemRow = grpHdrRowIdx + grpItems.length;
+
+                    const gRow = ws.getRow(grpHdrRowIdx);
+                    gRow.height = 20;
+                    for (let c = colOffset + 1; c <= numCols; c++) {
+                        const cell = gRow.getCell(c);
+                        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: palette.zebraBg } };
+                        cell.font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: palette.accentText } };
                         applyCellBorder(cell, 'thin', 'thin', 'thin', 'thin', palette.borderThin);
+                    }
+                    const lblCell = gRow.getCell(colOffset + 1);
+                    lblCell.value = `TOTAL ${themeName.toUpperCase()}`;
+                    lblCell.alignment = { vertical: 'middle', horizontal: 'left' };
+
+                    const gTotCell = gRow.getCell(numCols);
+                    gTotCell.value = { formula: `SUM(${qtyColLetter}${firstItemRow}:${qtyColLetter}${lastItemRow})` };
+                    gTotCell.numFmt = '#,##0';
+                    gTotCell.alignment = { vertical: 'middle', horizontal: 'right' };
+
+                    curSumRow++;
+
+                    grpItems.forEach((item, idx) => {
+                        const rIdx = curSumRow;
+                        const row = ws.getRow(rIdx);
+                        row.height = 19;
+                        const vals = includePlantCol
+                            ? ['', idx + 1, item.theme, item.item, item.totalQty]
+                            : [idx + 1, item.theme, item.item, item.totalQty];
+                        vals.forEach((v, cIdx) => {
+                            const cell = row.getCell(cIdx + 1);
+                            cell.value = v;
+                            cell.font = { name: 'Calibri', size: 9.5, color: { argb: 'FF1E293B' } };
+                            if (cIdx === numCols - 1) {
+                                cell.alignment = { vertical: 'middle', horizontal: 'right' };
+                                cell.numFmt = '#,##0';
+                            } else if (cIdx <= colOffset + 1) {
+                                cell.alignment = { vertical: 'middle', horizontal: 'center' };
+                            } else {
+                                cell.alignment = { vertical: 'middle', horizontal: 'left' };
+                            }
+                            applyCellBorder(cell, 'thin', 'thin', 'thin', 'thin', palette.borderThin);
+                        });
+                        curSumRow++;
                     });
                 });
 
-                const sumDataEnd = sumDataStart + summaryList.length - 1;
-                const sumTotalRowIdx = sumDataEnd + 1;
+                const sumTotalRowIdx = curSumRow;
                 const sumTotRow = ws.getRow(sumTotalRowIdx);
                 sumTotRow.height = 22;
                 for (let c = 1; c <= numCols; c++) {
@@ -3317,7 +3360,9 @@
                 sumTotRow.getCell(colOffset + 1).value = 'TOTAL GENERAL';
                 sumTotRow.getCell(colOffset + 1).alignment = { vertical: 'middle', horizontal: 'left' };
                 const sumTotQtyCell = sumTotRow.getCell(numCols);
-                sumTotQtyCell.value = { formula: `SUM(${qtyColLetter}${sumDataStart}:${qtyColLetter}${sumDataEnd})` };
+                sumTotQtyCell.value = groupHeaderRows.length > 0
+                    ? { formula: groupHeaderRows.map(r => `${qtyColLetter}${r}`).join('+') }
+                    : 0;
                 sumTotQtyCell.numFmt = '#,##0';
                 sumTotQtyCell.alignment = { vertical: 'middle', horizontal: 'right' };
 

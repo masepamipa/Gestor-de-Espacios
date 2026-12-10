@@ -4181,8 +4181,7 @@ function solveSimilarityTransformFromTwoPoints(u1, w1, u2, w2) {
             if (!currentFloorId || selectedSpaceIndex === -1) return;
             const esp = floorsData[currentFloorId].espacios[selectedSpaceIndex];
 
-            const catalogLines = Object.keys(CAT_EQUIP).map(cat => `- "${cat}": [${CAT_EQUIP[cat].map(i => `"${i}"`).join(', ')}]`).join('
-');
+            const catalogLines = Object.keys(CAT_EQUIP).map(cat => `- "${cat}": [${CAT_EQUIP[cat].map(i => `"${i}"`).join(', ')}]`).join('\n');
 
             const systemPrompt = `Eres un asistente técnico de inventario arquitectónico y equipamiento universitario/hospitalario en España.
 Tu tarea es extraer de un dictado de voz en español los datos de un recinto y devolver EXCLUSIVAMENTE un objeto JSON válido con esta estructura:

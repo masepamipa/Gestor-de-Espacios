@@ -5,8 +5,8 @@
             "Clima": ["Casette", "Difusor", "Fancoil conductos", "Rejilla", "Split", "Otros"],
             "Electricidad": ["Cuadro eléctrico", "SAIS", "Otros"],
             "Fontanería": ["Inodoro", "Lavabo", "Plato de ducha", "Urinario", "Vertedero", "Otros"],
-            "Iluminación": ["Aplique", "Downlight", "Fluorescente", "Halógeno LED", "Lineal", "Pantalla 120x60", "Pantalla 60x60", "Otros"],
-            "Incendios": ["BIE", "Central de incendios", "Detector", "Extintor", "Pulsador", "Otros"],
+            "Iluminación": ["Aplique", "Downlight", "Fluorescente", "Halógeno LED", "Lineal", "Lum. Estanca", "Pantalla 120x60", "Pantalla 60x60", "Otros"],
+            "Incendios": ["BIE", "Central de incendios", "Detector", "Extintor", "Megafonía", "Pulsador", "Otros"],
             "IT - Aulas": ["Altavoces", "Cámaras", "Micrófonos", "Ordenadores", "Pantalla Táctil principal", "Pantalla de Apoyo", "Proy. Pantalla de Tela", "Quodus", "RACK", "Toma Red", "WIFI", "Otros"],
             "IT - Cuartos Téc.": ["C.E. IT", "Electrónicas de red", "Grabadores", "RACK", "SAIs", "WIFI", "Otros"],
             "IT - Despachos": ["Escáneres", "Impresoras", "Pantallas Aux.", "Portátiles / PC", "WIFI", "Otros"],
@@ -139,28 +139,158 @@
             return globalExternalPhotosPool.filter(p => photoMatchesSpace(p.name, esp.codigo) && !own.has(p.name));
         }
 
-        function handlePhotoDirectory(event) {
-            const files = Array.from(event.target.files || []);
-            event.target.value = '';   // permite volver a vincular la misma carpeta para refrescarla
-            if (files.length === 0) return;
+        function guessImageMimeFromName(filename) {
+            const low = String(filename || '').toLowerCase();
+            if (low.endsWith('.jpg') || low.endsWith('.jpeg')) return 'image/jpeg';
+            if (low.endsWith('.png')) return 'image/png';
+            if (low.endsWith('.webp')) return 'image/webp';
+            if (low.endsWith('.gif')) return 'image/gif';
+            if (low.endsWith('.heic')) return 'image/heic';
+            if (low.endsWith('.heif')) return 'image/heif';
+            return 'image/jpeg';
+        }
+
+        function updateLinkedPhotosUI() {
+            const count = globalExternalPhotosPool.length;
+            const badge = document.getElementById('linkedPhotosCountBadge');
+            if (badge) {
+                badge.textContent = String(count);
+                badge.classList.toggle('hidden', count === 0);
+            }
+            const clearBtn = document.getElementById('btnClearLinkedPhotos');
+            if (clearBtn) {
+                clearBtn.classList.toggle('hidden', count === 0);
+            }
+            const statusBox = document.getElementById('photoLinkStatusBox');
+            if (statusBox) {
+                if (count === 0) {
+                    statusBox.innerHTML = '<div class="text-slate-400">Sin fotografías externas vinculadas todavía.</div>';
+                } else {
+                    const floor = currentFloorId ? floorsData[currentFloorId] : null;
+                    let matchInfo = '';
+                    if (floor && floor.espacios.length) {
+                        const conFotos = floor.espacios.filter(e => (e.fotos && e.fotos.length) || externalPhotosFor(e).length).length;
+                        matchInfo = `<div class="text-emerald-400 font-semibold">${conFotos} de ${floor.espacios.length} espacios de "${escapeHtml(floor.nombre)}" tienen fotos asociadas.</div>`;
+                    }
+                    statusBox.innerHTML = `
+                        <div><strong>Fotos externas indexadas:</strong> <span class="text-brand-400 font-mono font-bold">${count}</span></div>
+                        ${matchInfo}`;
+                }
+            }
+        }
+
+        function openPhotoLinkModal() {
+            const chk = document.getElementById('chkAppendExternalPhotos');
+            if (chk && globalExternalPhotosPool.length === 0) chk.checked = false;
+            updateLinkedPhotosUI();
+            document.getElementById('photoLinkModal').classList.remove('hidden');
+        }
+
+        function closePhotoLinkModal() {
+            document.getElementById('photoLinkModal').classList.add('hidden');
+        }
+
+        function triggerPhotoFilesPicker() {
+            const inp = document.getElementById('photoFilesInput');
+            if (inp) inp.click();
+        }
+
+        function triggerPhotoDirPicker() {
+            const inp = document.getElementById('photoDirInput');
+            if (inp) inp.click();
+        }
+
+        function clearExternalPhotosPool() {
             globalExternalPhotosPool.forEach(p => { try { URL.revokeObjectURL(p.url); } catch (e) {} });
             globalExternalPhotosPool = [];
+            updateLinkedPhotosUI();
+            if (selectedSpaceIndex !== -1) renderSidebar();
+            showToast('Fotos externas desvinculadas');
+        }
+
+        async function indexExternalPhotoFileList(files) {
+            if (!files || files.length === 0) return;
+            const appendMode = !!(document.getElementById('chkAppendExternalPhotos')?.checked);
+            if (!appendMode) {
+                globalExternalPhotosPool.forEach(p => { try { URL.revokeObjectURL(p.url); } catch (e) {} });
+                globalExternalPhotosPool = [];
+            }
+
+            const existingNames = new Set(globalExternalPhotosPool.map(p => p.name.toLowerCase()));
+            let added = 0;
             let skipped = 0;
-            files.forEach(f => {
-                // el tipo puede venir vacío (archivos de OneDrive aún sin descargar, .heic…): se mira también la extensión
-                if ((f.type && f.type.startsWith('image/')) || IMG_EXT.test(f.name)) {
-                    globalExternalPhotosPool.push({ name: f.name, url: URL.createObjectURL(f), isExternal: true });
-                } else skipped++;
-            });
+            let zipCount = 0;
+
+            for (const f of files) {
+                const nameLower = String(f.name || '').toLowerCase();
+                if (nameLower.endsWith('.zip') || f.type === 'application/zip' || f.type === 'application/x-zip-compressed') {
+                    if (typeof JSZip === 'undefined') {
+                        skipped++;
+                        continue;
+                    }
+                    try {
+                        const zip = await JSZip.loadAsync(f);
+                        zipCount++;
+                        const entries = Object.values(zip.files);
+                        for (const entry of entries) {
+                            if (entry.dir) continue;
+                            if (entry.name.startsWith('__MACOSX/') || entry.name.includes('/__MACOSX/')) continue;
+                            const baseName = entry.name.split('/').pop();
+                            if (!baseName || baseName.startsWith('._')) continue;
+                            if (!IMG_EXT.test(baseName)) {
+                                skipped++;
+                                continue;
+                            }
+                            const key = baseName.toLowerCase();
+                            if (existingNames.has(key)) continue;
+                            const rawBlob = await entry.async('blob');
+                            const typedBlob = new Blob([rawBlob], { type: guessImageMimeFromName(baseName) });
+                            globalExternalPhotosPool.push({ name: baseName, url: URL.createObjectURL(typedBlob), isExternal: true });
+                            existingNames.add(key);
+                            added++;
+                        }
+                    } catch (err) {
+                        alert(`No se pudo leer el archivo ZIP "${f.name}": ${err.message}`);
+                    }
+                } else if ((f.type && f.type.startsWith('image/')) || IMG_EXT.test(f.name)) {
+                    const key = String(f.name || '').toLowerCase();
+                    if (!existingNames.has(key)) {
+                        globalExternalPhotosPool.push({ name: f.name, url: URL.createObjectURL(f), isExternal: true });
+                        existingNames.add(key);
+                        added++;
+                    }
+                } else {
+                    skipped++;
+                }
+            }
+
+            updateLinkedPhotosUI();
+            closePhotoLinkModal();
+
             const floor = currentFloorId ? floorsData[currentFloorId] : null;
             let resumen = '';
             if (floor && floor.espacios.length) {
                 const conFotos = floor.espacios.filter(e => (e.fotos && e.fotos.length) || externalPhotosFor(e).length).length;
                 resumen = `\n${conFotos} de ${floor.espacios.length} espacios de esta planta ya tienen fotos.`;
             }
-            alert(`¡Vinculación completada! ${globalExternalPhotosPool.length} fotografías indexadas.` + resumen +
+            const zipNote = zipCount > 0 ? ` (extraídas de ${zipCount} ZIP)` : '';
+            alert(`¡Vinculación completada! ${added} fotografía(s) añadida(s)${zipNote}. Total vinculadas: ${globalExternalPhotosPool.length}.` + resumen +
                   (skipped ? `\n(${skipped} archivo(s) que no son imágenes se han ignorado.)` : ''));
             if (selectedSpaceIndex !== -1) renderSidebar();
+        }
+
+        async function handlePhotoFiles(event) {
+            const files = Array.from(event.target.files || []);
+            event.target.value = '';
+            if (files.length === 0) return;
+            await indexExternalPhotoFileList(files);
+        }
+
+        async function handlePhotoDirectory(event) {
+            const files = Array.from(event.target.files || []);
+            event.target.value = '';   // permite volver a vincular la misma carpeta para refrescarla
+            if (files.length === 0) return;
+            await indexExternalPhotoFileList(files);
         }
 
         let historyStack = [];
@@ -372,8 +502,12 @@
             return r === 0.0 ? 0 : Math.floor(area / r);
         }
 
-        // --- TECLADO TÁCTIL CON ACTUALIZACIÓN EN TIEMPO REAL ---
-        let activeVkInput = null, activeVkLabel = '', vkMode = 'numeric', isCaps = true, isFirstVkPress = false; 
+        // --- TECLADO TÁCTIL CON ACTUALIZACIÓN EN TIEMPO REAL, ACENTO POR PULSACIÓN LARGA Y CANCELAR ---
+        let activeVkInput = null, activeVkLabel = '', vkMode = 'numeric', isCaps = true, isFirstVkPress = false;
+        let vkOriginalValue = '', vkSavedUndoState = false;
+        const VK_ACCENT_MAP = { 'A': 'Á', 'E': 'É', 'I': 'Í', 'O': 'Ó', 'U': 'Ú' };
+        const VK_LONG_PRESS_MS = 380;
+
         function initVirtualKeyboard() {
             const panel = document.getElementById('vkPanel');
             ['touchstart', 'touchmove', 'touchend', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'click'].forEach(evtName => {
@@ -401,19 +535,115 @@
                 actionFn();
             });
         }
+
+        function bindVkKeyWithLongPress(btn, onShortPress, onLongPress) {
+            let timer = null;
+            let longPressed = false;
+            let handledByTouch = false;
+            let touchMovedOut = false;
+            let mouseDown = false;
+            let startX = 0, startY = 0;
+
+            const clearTimer = () => {
+                if (timer) {
+                    clearTimeout(timer);
+                    timer = null;
+                }
+            };
+
+            const triggerAccent = () => {
+                longPressed = true;
+                btn.classList.add('!bg-sky-600', '!text-white');
+                setTimeout(() => btn.classList.remove('!bg-sky-600', '!text-white'), 220);
+                if (navigator.vibrate) { try { navigator.vibrate(20); } catch (e) {} }
+                onLongPress();
+            };
+
+            btn.addEventListener('contextmenu', (e) => e.preventDefault());
+
+            btn.addEventListener('touchstart', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                handledByTouch = true;
+                longPressed = false;
+                touchMovedOut = false;
+                const t = e.touches[0];
+                startX = t ? t.clientX : 0;
+                startY = t ? t.clientY : 0;
+                clearTimer();
+                timer = setTimeout(triggerAccent, VK_LONG_PRESS_MS);
+            }, { passive: false });
+
+            btn.addEventListener('touchmove', (e) => {
+                const t = e.touches[0];
+                if (t && Math.hypot(t.clientX - startX, t.clientY - startY) > 16) {
+                    touchMovedOut = true;
+                    clearTimer();
+                }
+            }, { passive: true });
+
+            btn.addEventListener('touchend', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                clearTimer();
+                if (!longPressed && !touchMovedOut) {
+                    onShortPress();
+                }
+                setTimeout(() => { handledByTouch = false; }, 400);
+            }, { passive: false });
+
+            btn.addEventListener('touchcancel', () => {
+                clearTimer();
+                setTimeout(() => { handledByTouch = false; }, 400);
+            });
+
+            btn.addEventListener('mousedown', (e) => {
+                if (handledByTouch || e.button !== 0) return;
+                e.preventDefault();
+                e.stopPropagation();
+                mouseDown = true;
+                longPressed = false;
+                clearTimer();
+                timer = setTimeout(triggerAccent, VK_LONG_PRESS_MS);
+            });
+
+            btn.addEventListener('mouseup', (e) => {
+                if (handledByTouch || !mouseDown) return;
+                e.preventDefault();
+                e.stopPropagation();
+                mouseDown = false;
+                clearTimer();
+                if (!longPressed) {
+                    onShortPress();
+                }
+            });
+
+            btn.addEventListener('mouseleave', () => {
+                mouseDown = false;
+                clearTimer();
+            });
+
+            btn.addEventListener('click', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+            });
+        }
         
         function openVK(element, mode, label = 'Campo') {
             if (activeVkInput && activeVkInput !== element) {
                 activeVkInput.classList.remove('vk-active-input');
                 activeVkInput.dispatchEvent(new Event('change'));
+                vkSavedUndoState = false;
             }
             activeVkInput = element;
             activeVkLabel = label;
             vkMode = mode;
             isCaps = true;
             isFirstVkPress = true;
+            vkOriginalValue = element ? element.value : '';
             
             saveState(true);
+            vkSavedUndoState = true;
 
             if (element) {
                 element.classList.add('vk-active-input');
@@ -434,6 +664,7 @@
 
         function closeVK() {
             document.getElementById('vkPanel').classList.add('hidden');
+            vkSavedUndoState = false;
             if (activeVkInput) {
                 const el = activeVkInput;
                 el.classList.remove('vk-active-input');
@@ -442,6 +673,27 @@
                 scheduleAutosave();
                 if (selectedSpaceIndex !== -1) renderSidebar();
             }
+        }
+
+        function cancelVK() {
+            document.getElementById('vkPanel').classList.add('hidden');
+            const el = activeVkInput;
+            activeVkInput = null;
+            if (el) {
+                el.classList.remove('vk-active-input');
+                el.value = vkOriginalValue;
+            }
+            if (vkSavedUndoState && historyStack.length > 0 && currentFloorId) {
+                const floor = floorsData[currentFloorId];
+                const prev = JSON.parse(historyStack.pop());
+                prev.espacios.forEach((esp, idx) => {
+                    esp.fotos = (floor.espacios[idx] && floor.espacios[idx].fotos) || [];
+                });
+                floor.espacios = prev.espacios;
+                floor.anotaciones = prev.anotaciones;
+            }
+            vkSavedUndoState = false;
+            if (selectedSpaceIndex !== -1) renderSidebar();
         }
 
         function toggleVKMode() { vkMode = (vkMode === 'numeric') ? 'text' : 'numeric'; renderVK(); }
@@ -490,11 +742,10 @@
                 document.getElementById('vkPanel').classList.replace('max-w-xs', 'max-w-2xl'); 
                 const layout = [
                     ['1','2','3','4','5','6','7','8','9','0'],
-                    ['Á','É','Í','Ó','Ú','Ñ','Ü','/','(',')'],
                     ['Q','W','E','R','T','Y','U','I','O','P'],
-                    ['A','S','D','F','G','H','J','K','L'],
+                    ['A','S','D','F','G','H','J','K','L','Ñ'],
                     ['SHIFT','Z','X','C','V','B','N','M','.','BACK'],
-                    ['-', 'SPACE', 'ENTER']
+                    ['-', '/', 'SPACE', 'ENTER']
                 ];
                 const alphaRe = /^[A-ZÁÉÍÓÚÜÑ]$/;
                 layout.forEach(row => {
@@ -503,17 +754,31 @@
                         const btn = document.createElement('button');
                         btn.type = 'button';
                         let dispChar = key, flexClass = 'flex-1';
+                        const accentedUpper = VK_ACCENT_MAP[key] || null;
                         if (key === 'SPACE') { dispChar = 'Espacio'; flexClass = 'flex-[4]'; }
                         else if (key === 'ENTER') { dispChar = 'OK'; flexClass = 'flex-[2] bg-emerald-600'; }
                         else if (key === 'BACK') { dispChar = '⌫'; }
                         else if (key === 'SHIFT') { dispChar = '⇧'; flexClass = isCaps ? 'flex-1 bg-brand-700' : 'flex-1 bg-slate-800'; }
                         else if (alphaRe.test(key)) { dispChar = isCaps ? key : key.toLowerCase(); }
-                        btn.className = `vk-btn py-2 text-sm ${flexClass}`; btn.innerHTML = dispChar;
-                        bindVkButtonAction(btn, () => {
-                            if (key === 'SHIFT') toggleCaps();
-                            else if (key === 'SPACE') vkType(' ');
-                            else vkType(alphaRe.test(key) ? (isCaps ? key : key.toLowerCase()) : key);
-                        });
+
+                        if (accentedUpper) {
+                            const accDisp = isCaps ? accentedUpper : accentedUpper.toLowerCase();
+                            btn.className = `vk-btn relative py-2.5 text-sm ${flexClass}`;
+                            btn.innerHTML = `${dispChar}<span class="absolute top-0.5 right-1 text-[9px] text-sky-400/80 font-normal pointer-events-none leading-none">${accDisp}</span>`;
+                            bindVkKeyWithLongPress(
+                                btn,
+                                () => vkType(isCaps ? key : key.toLowerCase()),
+                                () => vkType(isCaps ? accentedUpper : accentedUpper.toLowerCase())
+                            );
+                        } else {
+                            btn.className = `vk-btn py-2.5 text-sm ${flexClass}`;
+                            btn.innerHTML = dispChar;
+                            bindVkButtonAction(btn, () => {
+                                if (key === 'SHIFT') toggleCaps();
+                                else if (key === 'SPACE') vkType(' ');
+                                else vkType(alphaRe.test(key) ? (isCaps ? key : key.toLowerCase()) : key);
+                            });
+                        }
                         rowDiv.appendChild(btn);
                     }); container.appendChild(rowDiv);
                 });
@@ -635,6 +900,7 @@
                 if (space.puntos.length >= 3) spacesList.push(space);
             }
             if (spacesList.length === 0) throw new Error("No se encontraron espacios con coordenadas válidas en el archivo.");
+            spacesList._hasOcuRealCol = (idx.ocuReal !== -1);
             return spacesList;
         }
 
@@ -693,11 +959,42 @@
                     const existingEntry = Object.values(floorsData).find(f => f.nombre === baseName);
                     let targetId = `floor_${Date.now()}_${i}_${Math.random().toString(36).substring(2, 6)}`;
 
+                    let didReplace = false;
                     if (existingEntry) {
-                        const replace = await askConfirm(`La planta "${baseName}" ya está cargada.\n\n• REEMPLAZAR: sustituye la planta con el nuevo archivo.\n• COPIA: la carga como planta adicional.`, { ok: 'Reemplazar', cancel: 'Copia' });
+                        const replace = await askConfirm(`La planta "${baseName}" ya está cargada.\n\n• REEMPLAZAR: actualiza los datos desde el nuevo CSV conservando marcas de Recogido, fotos, anotaciones, capturas y plano PDF.\n• COPIA: la carga como planta adicional.`, { ok: 'Reemplazar', cancel: 'Copia' });
                         if (replace) {
                             targetId = existingEntry.id;
+                            didReplace = true;
                         }
+                    }
+
+                    let preservedRecogidos = 0;
+                    let preservedPhotos = 0;
+                    if (didReplace && existingEntry && Array.isArray(existingEntry.espacios)) {
+                        const prevByCode = new Map();
+                        existingEntry.espacios.forEach(prevEsp => {
+                            const key = String(prevEsp.codigo || '').trim().toUpperCase();
+                            if (key) prevByCode.set(key, prevEsp);
+                        });
+                        spaces.forEach(sp => {
+                            const key = String(sp.codigo || '').trim().toUpperCase();
+                            const prevEsp = prevByCode.get(key);
+                            if (prevEsp) {
+                                if (prevEsp.recogido) {
+                                    sp.recogido = true;
+                                    sp.recogidoAt = prevEsp.recogidoAt || Date.now();
+                                    preservedRecogidos++;
+                                }
+                                if (Array.isArray(prevEsp.fotos) && prevEsp.fotos.length > 0) {
+                                    sp.fotos = prevEsp.fotos;
+                                    preservedPhotos += prevEsp.fotos.length;
+                                }
+                                if (!spaces._hasOcuRealCol && prevEsp.ocuReal) {
+                                    sp.ocuReal = prevEsp.ocuReal;
+                                    if (sp._initial) sp._initial.ocuReal = prevEsp.ocuReal;
+                                }
+                            }
+                        });
                     }
 
                     const preservedPdf = (existingEntry && existingEntry.pdfLayer) ? existingEntry.pdfLayer : getSavedPdfAssociationByFloorName(baseName);
@@ -705,11 +1002,14 @@
                         id: targetId,
                         nombre: baseName,
                         espacios: spaces,
-                        anotaciones: [],
-                        capturas: [],
-                        csvVisible: true,
+                        anotaciones: didReplace ? (existingEntry.anotaciones || []) : [],
+                        capturas: didReplace ? (existingEntry.capturas || []) : [],
+                        csvVisible: didReplace ? (existingEntry.csvVisible !== false) : true,
                         pdfLayer: preservedPdf || null
                     };
+                    if (didReplace && (preservedRecogidos > 0 || preservedPhotos > 0 || (floorsData[targetId].anotaciones.length > 0) || (floorsData[targetId].capturas.length > 0))) {
+                        showToast(`✓ "${baseName}" actualizada (conservados ${preservedRecogidos} recogidos, ${preservedPhotos} fotos y anotaciones)`, { duration: 3500 });
+                    }
                     lastLoadedId = targetId;
                 } catch (err) {
                     errors.push(`${file.name}: ${err.message}`);
@@ -1408,7 +1708,7 @@
 
         // --- CONSTRUCCIÓN DEL CSV DE MATRIZ PARA UNA PLANTA ---
         function buildFloorCSVData(floor) {
-            let headers = ["Codigo", "Uso", "Nombre", "Cod_REAL", "SIGMA", "BULLET", "Cod_IT", "Area_m2", "MinX", "MinY", "MaxX", "MaxY", "Puntos"];
+            let headers = ["Codigo", "Uso", "Nombre", "Cod_REAL", "SIGMA", "BULLET", "Cod_IT", "Area_m2", "Aforo_Real", "MinX", "MinY", "MaxX", "MaxY", "Puntos"];
             let flatEquip = [];
 
             Object.keys(CAT_EQUIP).forEach(cat => {
@@ -1426,7 +1726,7 @@
             floor.espacios.forEach(esp => {
                 let row = [];
                 row.push(esp.codigo || ""); row.push(esp.uso || ""); row.push(esp.nombre || ""); row.push(esp.codReal || "");
-                row.push(esp.sigma || ""); row.push(esp.bul || ""); row.push(esp.codIt || ""); row.push((esp.area || 0).toFixed(2).replace('.',','));
+                row.push(esp.sigma || ""); row.push(esp.bul || ""); row.push(esp.codIt || ""); row.push((esp.area || 0).toFixed(2).replace('.',',')); row.push(esp.ocuReal || 0);
                 
                 let minX=0, minY=0, maxX=0, maxY=0;
                 if(esp.puntos && esp.puntos.length>0){
@@ -2295,20 +2595,90 @@
             if (currentFloorId === floorId && selectedSpaceIndex === spaceIdx) renderSidebar();
         }
 
+        let photoModalList = [];
+        let photoModalIndex = -1;
+        let photoSwipeStartX = 0, photoSwipeStartY = 0;
+
+        function initPhotoModalGestures() {
+            const modal = document.getElementById('photoModal');
+            if (!modal || modal._gesturesBound) return;
+            modal._gesturesBound = true;
+            modal.addEventListener('touchstart', (e) => {
+                if (e.touches.length === 1) {
+                    photoSwipeStartX = e.touches[0].clientX;
+                    photoSwipeStartY = e.touches[0].clientY;
+                }
+            }, { passive: true });
+            modal.addEventListener('touchend', (e) => {
+                if (photoModalList.length <= 1 || e.changedTouches.length !== 1) return;
+                const dx = e.changedTouches[0].clientX - photoSwipeStartX;
+                const dy = e.changedTouches[0].clientY - photoSwipeStartY;
+                if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+                    if (dx < 0) nextPhoto();
+                    else prevPhoto();
+                }
+            }, { passive: true });
+
+            window.addEventListener('keydown', (e) => {
+                const m = document.getElementById('photoModal');
+                if (!m || m.classList.contains('hidden')) return;
+                if (e.key === 'ArrowRight') { e.preventDefault(); nextPhoto(); }
+                else if (e.key === 'ArrowLeft') { e.preventDefault(); prevPhoto(); }
+                else if (e.key === 'Escape') { e.preventDefault(); closePhoto(); }
+            });
+        }
+
+        function renderPhotoModalCurrent() {
+            if (photoModalIndex < 0 || photoModalIndex >= photoModalList.length) return;
+            const item = photoModalList[photoModalIndex];
+            document.getElementById('modalImg').src = item.src;
+            document.getElementById('photoModalName').textContent = item.name;
+            const btnDownload = document.getElementById('btnDownloadPhoto');
+            btnDownload.href = item.src;
+            btnDownload.download = item.name;
+
+            const hasMultiple = photoModalList.length > 1;
+            const counterEl = document.getElementById('photoModalCounter');
+            if (counterEl) {
+                counterEl.textContent = `${photoModalIndex + 1} / ${photoModalList.length}`;
+                counterEl.classList.toggle('hidden', !hasMultiple);
+            }
+            ['btnPrevPhoto', 'btnNextPhoto', 'photoModalMobileNav'].forEach(id => {
+                const el = document.getElementById(id);
+                if (el) el.classList.toggle('!hidden', !hasMultiple);
+            });
+            document.getElementById('photoModal').classList.remove('hidden');
+            initPhotoModalGestures();
+        }
+
+        function nextPhoto() {
+            if (photoModalList.length <= 1) return;
+            photoModalIndex = (photoModalIndex + 1) % photoModalList.length;
+            renderPhotoModalCurrent();
+        }
+
+        function prevPhoto() {
+            if (photoModalList.length <= 1) return;
+            photoModalIndex = (photoModalIndex - 1 + photoModalList.length) % photoModalList.length;
+            renderPhotoModalCurrent();
+        }
+
         function openPhotoRef(kind, idx) {
             const floor = floorsData[currentFloorId];
             if (!floor) return;
-            let src, name;
             if (kind === 'cap') {
-                const c = (floor.capturas || [])[idx]; if (!c) return;
-                src = c.b64; name = c.name;
+                const caps = floor.capturas || [];
+                if (!caps[idx]) return;
+                photoModalList = caps.map(c => ({ src: c.b64, name: c.name }));
             } else {
                 const esp = floor.espacios[selectedSpaceIndex]; if (!esp) return;
                 const ext = externalPhotosFor(esp);
-                const p = [...(esp.fotos || []), ...ext][idx]; if (!p) return;
-                src = p.isExternal ? p.url : p.b64; name = p.name;
+                const all = [...(esp.fotos || []), ...ext];
+                if (!all[idx]) return;
+                photoModalList = all.map(p => ({ src: p.isExternal ? p.url : p.b64, name: p.name }));
             }
-            openPhoto(src, name);
+            photoModalIndex = idx;
+            renderPhotoModalCurrent();
         }
 
         function deletePhoto(idx) { 
@@ -2318,17 +2688,16 @@
         }
         
         function openPhoto(src, name) {
-            document.getElementById('modalImg').src = src;
-            document.getElementById('photoModalName').textContent = name;
-            const btnDownload = document.getElementById('btnDownloadPhoto');
-            btnDownload.href = src;
-            btnDownload.download = name;
-            document.getElementById('photoModal').classList.remove('hidden');
+            photoModalList = [{ src, name }];
+            photoModalIndex = 0;
+            renderPhotoModalCurrent();
         }
         
         function closePhoto() {
             document.getElementById('photoModal').classList.add('hidden');
             document.getElementById('modalImg').src = '';
+            photoModalList = [];
+            photoModalIndex = -1;
         }
 
         async function downloadAllNewPhotos() {
